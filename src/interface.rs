@@ -1,95 +1,127 @@
+use std::thread;
+
 use relm4::adw;
 use relm4::gtk;
 use relm4::gtk::prelude::*;
 use relm4::prelude::*;
-use std::path::PathBuf;
 
 use crate::erro::Erro;
+use crate::video::VideoResumo;
+use crate::{fonte, formato, player, youtube};
 
 const ESTILO: &str = include_str!("../gui/relm4/estilo.css");
+const COLUNAS: usize = 3;
 
-/// Um vídeo de exemplo do protótipo visual.
-struct Exemplo {
-    titulo: &'static str,
-    canal: &'static str,
-    meta: &'static str,
-    duracao: &'static str,
-    arquivo: &'static str,
-    inicial: &'static str,
-    classe_avatar: &'static str,
-    verificado: bool,
+/// Um chip da faixa superior.
+///
+/// Categorias usam a lista oficial do YouTube (custa 1 unidade de cota);
+/// termos usam a busca (custa 100 unidades); sem nenhum dos dois, o chip
+/// volta para as tendências gerais.
+struct Chip {
+    rotulo: &'static str,
+    categoria: Option<&'static str>,
+    termo: Option<&'static str>,
 }
 
-const EXEMPLOS: [Exemplo; 6] = [
-    Exemplo {
-        titulo: "FIUK VENDEU A ALMA E FEZ CONTEÚDO COM A ANDRESSA URACH",
-        canal: "Rafael Aires",
-        meta: "628 mil visualizações • há 12 h",
-        duracao: "12:05",
-        arquivo: "fiuk.jpg",
-        inicial: "R",
-        classe_avatar: "avatar-1",
-        verificado: true,
+const CHIPS: [Chip; 12] = [
+    Chip {
+        rotulo: "Tudo",
+        categoria: None,
+        termo: None,
     },
-    Exemplo {
-        titulo: "DIREITA ENTRA EM GUERRA CIVIL, NIKOLAS TENTA TOMAR O LUGAR DO BOLSONARISMO",
-        canal: "Desmascarando",
-        meta: "57 mil visualizações • há 5 h",
-        duracao: "15:16",
-        arquivo: "direita.jpg",
-        inicial: "D",
-        classe_avatar: "avatar-2",
-        verificado: true,
+    Chip {
+        rotulo: "Notícias",
+        categoria: Some("25"),
+        termo: None,
     },
-    Exemplo {
-        titulo: "Microsoft pede ação urgente para frear inteligência artificial | CNN 360°",
-        canal: "CNN Brasil",
-        meta: "67 mil visualizações • há 11 h",
-        duracao: "4:12",
-        arquivo: "microsoft.jpg",
-        inicial: "C",
-        classe_avatar: "avatar-3",
-        verificado: true,
+    Chip {
+        rotulo: "Podcasts",
+        categoria: None,
+        termo: Some("podcast"),
     },
-    Exemplo {
-        titulo: "Jornal Nacional ao vivo | 10 de dezembro de 2026",
-        canal: "Jornal Nacional",
-        meta: "1,2 mi de visualizações • há 2 h",
-        duracao: "1:03:22",
-        arquivo: "jn.jpg",
-        inicial: "JN",
-        classe_avatar: "avatar-4",
-        verificado: true,
+    Chip {
+        rotulo: "Jogos",
+        categoria: Some("20"),
+        termo: None,
     },
-    Exemplo {
-        titulo: "SBT Notícias | 10 de dezembro de 2026",
-        canal: "SBT News",
-        meta: "89 mil visualizações • há 3 h",
-        duracao: "1:12:44",
-        arquivo: "sbt.jpg",
-        inicial: "S",
-        classe_avatar: "avatar-5",
-        verificado: true,
+    Chip {
+        rotulo: "Música",
+        categoria: Some("10"),
+        termo: None,
     },
-    Exemplo {
-        titulo: "Metrópoles explica: o que está em jogo na política brasileira",
-        canal: "Metrópoles",
-        meta: "45 mil visualizações • há 6 h",
-        duracao: "8:31",
-        arquivo: "metropoles.jpg",
-        inicial: "M",
-        classe_avatar: "avatar-6",
-        verificado: false,
+    Chip {
+        rotulo: "Inteligência artificial",
+        categoria: None,
+        termo: Some("inteligência artificial"),
+    },
+    Chip {
+        rotulo: "Mixes",
+        categoria: None,
+        termo: Some("mix"),
+    },
+    Chip {
+        rotulo: "Linux",
+        categoria: None,
+        termo: Some("linux"),
+    },
+    Chip {
+        rotulo: "Economia",
+        categoria: None,
+        termo: Some("economia"),
+    },
+    Chip {
+        rotulo: "Hardware de computador",
+        categoria: None,
+        termo: Some("hardware de computador"),
+    },
+    Chip {
+        rotulo: "Ao vivo",
+        categoria: None,
+        termo: Some("ao vivo"),
+    },
+    Chip {
+        rotulo: "Psicologia",
+        categoria: None,
+        termo: Some("psicologia"),
     },
 ];
 
 struct JanelaPrincipal {
-    termo: String,
+    /// Texto que descreve a lista atual (tendências, categoria ou busca).
+    cabecalho: String,
+    /// Evita que uma resposta antiga sobrescreva uma busca mais recente.
+    geracao: u64,
+    grade: gtk::Grid,
+    rolagem: gtk::ScrolledWindow,
+    estado: gtk::Label,
+}
+
+struct Widgets {
+    grade: gtk::Grid,
+    rolagem: gtk::ScrolledWindow,
+    estado: gtk::Label,
 }
 
 #[derive(Debug)]
 enum Mensagem {
     Buscar(String),
+    CarregarTendencias,
+    CarregarCategoria {
+        rotulo: String,
+        categoria: &'static str,
+    },
+    Resultados {
+        geracao: u64,
+        videos: Result<Vec<VideoResumo>, Erro>,
+    },
+    AbrirVideo {
+        url: String,
+        titulo: String,
+    },
+    Reproducao {
+        titulo: String,
+        resultado: Result<(), Erro>,
+    },
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -117,22 +149,187 @@ impl SimpleComponent for JanelaPrincipal {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
 
         root.add_css_class("janela");
-        montar(&root, &sender);
+        let widgets = montar(&root, &sender);
 
         let model = JanelaPrincipal {
-            termo: String::new(),
+            cabecalho: "Em alta no Brasil".to_string(),
+            geracao: 0,
+            grade: widgets.grade,
+            rolagem: widgets.rolagem,
+            estado: widgets.estado,
         };
+
+        sender.input(Mensagem::CarregarTendencias);
 
         ComponentParts { model, widgets: () }
     }
 
-    fn update(&mut self, mensagem: Self::Input, _sender: ComponentSender<Self>) {
+    fn update(&mut self, mensagem: Self::Input, sender: ComponentSender<Self>) {
         match mensagem {
             Mensagem::Buscar(termo) => {
-                self.termo = termo.trim().to_string();
-                println!("busca do protótipo: {}", self.termo);
+                let termo = termo.trim().to_string();
+
+                if termo.is_empty() {
+                    self.carregar_tendencias(&sender);
+                } else {
+                    self.carregar_busca(termo, &sender);
+                }
             }
+            Mensagem::CarregarTendencias => self.carregar_tendencias(&sender),
+            Mensagem::CarregarCategoria { rotulo, categoria } => {
+                self.carregar_categoria(rotulo, categoria, &sender);
+            }
+            Mensagem::Resultados { geracao, videos } => {
+                if geracao != self.geracao {
+                    return;
+                }
+
+                match videos {
+                    Ok(videos) => self.exibir_resultados(videos, &sender),
+                    Err(erro) => self.mostrar_erro("Não foi possível carregar", &erro),
+                }
+            }
+            Mensagem::AbrirVideo { url, titulo } => {
+                self.atualizar_estado(&format!("Abrindo no mpv: {titulo}"), false);
+
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let resultado = player::tocar(&url);
+                    sender.input(Mensagem::Reproducao { titulo, resultado });
+                });
+            }
+            Mensagem::Reproducao { titulo, resultado } => match resultado {
+                Ok(()) => self.atualizar_estado(&format!("Tocando no mpv: {titulo}"), false),
+                Err(erro) => self.mostrar_erro("Falha ao tocar", &erro),
+            },
         }
+    }
+}
+
+impl JanelaPrincipal {
+    fn carregar_tendencias(&mut self, sender: &ComponentSender<Self>) {
+        self.geracao += 1;
+        let geracao = self.geracao;
+        self.cabecalho = "Em alta no Brasil".to_string();
+
+        if !youtube::configurada() {
+            self.limpar_grade();
+            self.atualizar_estado(
+                "Pesquise um termo para começar — sem a chave da API, a busca usa yt-dlp.",
+                false,
+            );
+            return;
+        }
+
+        self.atualizar_estado("Carregando vídeos em alta no Brasil…", false);
+        let sender = sender.clone();
+
+        thread::spawn(move || {
+            let videos = fonte::tendencias(fonte::LIMITE_INTERFACE)
+                .inspect(|videos| fonte::preparar_miniaturas(videos));
+
+            sender.input(Mensagem::Resultados { geracao, videos });
+        });
+    }
+
+    fn carregar_busca(&mut self, termo: String, sender: &ComponentSender<Self>) {
+        self.geracao += 1;
+        let geracao = self.geracao;
+        self.cabecalho = format!("Resultados para “{termo}”");
+        self.atualizar_estado(&format!("Buscando por “{termo}”…"), false);
+        let sender = sender.clone();
+
+        thread::spawn(move || {
+            let videos = fonte::buscar(&termo, fonte::LIMITE_INTERFACE)
+                .inspect(|videos| fonte::preparar_miniaturas(videos));
+
+            sender.input(Mensagem::Resultados { geracao, videos });
+        });
+    }
+
+    fn carregar_categoria(
+        &mut self,
+        rotulo: String,
+        categoria: &'static str,
+        sender: &ComponentSender<Self>,
+    ) {
+        self.geracao += 1;
+        let geracao = self.geracao;
+        self.cabecalho = format!("Em alta em {rotulo}");
+
+        if !youtube::configurada() {
+            self.limpar_grade();
+            self.atualizar_estado(
+                "A categoria precisa da chave da API; use a busca ou configure a chave.",
+                false,
+            );
+            return;
+        }
+
+        self.atualizar_estado(&format!("Carregando {rotulo}…"), false);
+        let sender = sender.clone();
+
+        thread::spawn(move || {
+            let videos = fonte::tendencias_categoria(categoria, fonte::LIMITE_INTERFACE)
+                .inspect(|videos| fonte::preparar_miniaturas(videos));
+
+            sender.input(Mensagem::Resultados { geracao, videos });
+        });
+    }
+
+    fn exibir_resultados(&mut self, videos: Vec<VideoResumo>, sender: &ComponentSender<Self>) {
+        self.limpar_grade();
+
+        if videos.is_empty() {
+            self.atualizar_estado("Nenhum vídeo encontrado.", false);
+            return;
+        }
+
+        let total = videos.len();
+        let texto = if total == 1 {
+            format!("{} · 1 vídeo", self.cabecalho)
+        } else {
+            format!("{} · {total} vídeos", self.cabecalho)
+        };
+        self.atualizar_estado(&texto, false);
+
+        for (indice, video) in videos.iter().enumerate() {
+            let cartao = montar_cartao(video, indice, sender);
+            self.grade.attach(
+                &cartao,
+                (indice % COLUNAS) as i32,
+                (indice / COLUNAS) as i32,
+                1,
+                1,
+            );
+        }
+
+        self.grade.queue_resize();
+        let rolagem = self.rolagem.clone();
+        gtk::glib::idle_add_local_once(move || {
+            rolagem.vadjustment().set_value(0.0);
+        });
+    }
+
+    fn limpar_grade(&self) {
+        while let Some(filho) = self.grade.first_child() {
+            self.grade.remove(&filho);
+        }
+    }
+
+    fn atualizar_estado(&self, texto: &str, erro: bool) {
+        self.estado.set_text(texto);
+
+        if erro {
+            self.estado.add_css_class("erro");
+        } else {
+            self.estado.remove_css_class("erro");
+        }
+    }
+
+    fn mostrar_erro(&self, prefixo: &str, erro: &Erro) {
+        self.atualizar_estado(&format!("{prefixo}: {erro}"), true);
+        eprintln!("{prefixo}: {erro}");
     }
 }
 
@@ -159,11 +356,11 @@ fn instalar_estilo() {
     }
 }
 
-fn montar(janela: &gtk::ApplicationWindow, sender: &ComponentSender<JanelaPrincipal>) {
+fn montar(janela: &gtk::ApplicationWindow, sender: &ComponentSender<JanelaPrincipal>) -> Widgets {
     let raiz = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
     let topo = montar_topo(janela, sender);
-    let corpo = montar_corpo();
+    let (corpo, widgets) = montar_corpo(sender);
 
     raiz.append(&topo);
     raiz.append(&corpo);
@@ -181,6 +378,8 @@ fn montar(janela: &gtk::ApplicationWindow, sender: &ComponentSender<JanelaPrinci
         }
     });
     janela.add_controller(tecla);
+
+    widgets
 }
 
 fn montar_topo(
@@ -283,10 +482,15 @@ fn montar_topo(
     let menu = gtk::Popover::new();
     let menu_caixa = gtk::Box::new(gtk::Orientation::Vertical, 4);
     menu_caixa.set_margin_all(8);
+    let atualizar = gtk::Button::with_label("Atualizar tendências");
+    atualizar.add_css_class("flat");
+    let sender_atualizar = sender.clone();
+    atualizar.connect_clicked(move |_| sender_atualizar.input(Mensagem::CarregarTendencias));
     let sair = gtk::Button::with_label("Sair");
     sair.add_css_class("flat");
     let janela_sair = janela.clone();
     sair.connect_clicked(move |_| janela_sair.close());
+    menu_caixa.append(&atualizar);
     menu_caixa.append(&sair);
     menu.set_child(Some(&menu_caixa));
     avatar.set_popover(Some(&menu));
@@ -312,7 +516,7 @@ fn montar_topo(
     topo
 }
 
-fn montar_corpo() -> gtk::Box {
+fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets) {
     let corpo = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     corpo.set_vexpand(true);
 
@@ -321,7 +525,7 @@ fn montar_corpo() -> gtk::Box {
     let principal = gtk::Box::new(gtk::Orientation::Vertical, 0);
     principal.set_hexpand(true);
 
-    principal.append(&montar_chips());
+    principal.append(&montar_chips(sender));
 
     let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);
     conteudo.add_css_class("conteudo");
@@ -331,6 +535,13 @@ fn montar_corpo() -> gtk::Box {
     conteudo.set_margin_top(20);
     conteudo.set_margin_bottom(24);
 
+    let estado = gtk::Label::new(Some("Carregando…"));
+    estado.add_css_class("estado");
+    estado.set_xalign(0.0);
+    estado.set_wrap(true);
+    estado.set_margin_bottom(14);
+    conteudo.append(&estado);
+
     let grade = gtk::Grid::new();
     grade.set_column_spacing(16);
     grade.set_row_spacing(8);
@@ -338,12 +549,6 @@ fn montar_corpo() -> gtk::Box {
     grade.set_halign(gtk::Align::Fill);
     grade.set_hexpand(true);
     grade.set_valign(gtk::Align::Start);
-
-    for (indice, exemplo) in EXEMPLOS.iter().enumerate() {
-        let cartao = montar_cartao(exemplo);
-        grade.attach(&cartao, (indice % 3) as i32, (indice / 3) as i32, 1, 1);
-    }
-
     conteudo.append(&grade);
 
     let rolagem = gtk::ScrolledWindow::new();
@@ -355,7 +560,14 @@ fn montar_corpo() -> gtk::Box {
     principal.append(&rolagem);
     corpo.append(&principal);
 
-    corpo
+    (
+        corpo,
+        Widgets {
+            grade,
+            rolagem,
+            estado,
+        },
+    )
 }
 
 fn montar_lateral() -> gtk::Box {
@@ -400,35 +612,48 @@ fn item_lateral(icone: &str, rotulo: &str, ativo: bool) -> gtk::Button {
     botao
 }
 
-fn montar_chips() -> gtk::ScrolledWindow {
+fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> gtk::ScrolledWindow {
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     chips.add_css_class("chips");
     chips.set_valign(gtk::Align::Center);
 
-    for (indice, rotulo) in [
-        "Tudo",
-        "Notícias",
-        "Podcasts",
-        "Jogos",
-        "Música",
-        "Inteligência artificial",
-        "Mixes",
-        "Linux",
-        "Economia",
-        "Hardware de computador",
-        "Ao vivo",
-        "Psicologia",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let botao = gtk::Button::with_label(rotulo);
+    let mut botoes = Vec::with_capacity(CHIPS.len());
+
+    for (indice, chip) in CHIPS.iter().enumerate() {
+        let botao = gtk::Button::with_label(chip.rotulo);
         botao.add_css_class("chip");
         if indice == 0 {
             botao.add_css_class("chip-ativo");
         }
         botao.set_cursor_from_name(Some("pointer"));
         chips.append(&botao);
+        botoes.push(botao);
+    }
+
+    for (indice, botao) in botoes.iter().enumerate() {
+        let irmaos = botoes.clone();
+        let sender = sender.clone();
+        let rotulo = CHIPS[indice].rotulo;
+        let categoria = CHIPS[indice].categoria;
+        let termo = CHIPS[indice].termo;
+
+        botao.connect_clicked(move |este| {
+            for irmao in &irmaos {
+                irmao.remove_css_class("chip-ativo");
+            }
+            este.add_css_class("chip-ativo");
+
+            if let Some(categoria) = categoria {
+                sender.input(Mensagem::CarregarCategoria {
+                    rotulo: rotulo.to_string(),
+                    categoria,
+                });
+            } else if let Some(termo) = termo {
+                sender.input(Mensagem::Buscar(termo.to_string()));
+            } else {
+                sender.input(Mensagem::CarregarTendencias);
+            }
+        });
     }
 
     let rolagem = gtk::ScrolledWindow::new();
@@ -439,10 +664,15 @@ fn montar_chips() -> gtk::ScrolledWindow {
     rolagem
 }
 
-fn montar_cartao(exemplo: &Exemplo) -> gtk::Box {
+fn montar_cartao(
+    video: &VideoResumo,
+    indice: usize,
+    sender: &ComponentSender<JanelaPrincipal>,
+) -> gtk::Box {
     let cartao = gtk::Box::new(gtk::Orientation::Vertical, 0);
     cartao.set_hexpand(true);
     cartao.set_width_request(0);
+    cartao.set_cursor_from_name(Some("pointer"));
 
     let miniatura = gtk::Overlay::new();
     miniatura.add_css_class("miniatura");
@@ -450,7 +680,8 @@ fn montar_cartao(exemplo: &Exemplo) -> gtk::Box {
     miniatura.set_hexpand(true);
     miniatura.set_size_request(-1, 202);
 
-    let caminho = caminho_exemplo(exemplo.arquivo);
+    let caminho = youtube::caminho_miniatura(&video.id);
+
     if caminho.is_file() {
         let foto = gtk::Picture::new();
         foto.set_filename(Some(&caminho));
@@ -470,20 +701,14 @@ fn montar_cartao(exemplo: &Exemplo) -> gtk::Box {
         miniatura.set_child(Some(&fundo));
     }
 
-    let duracao = gtk::Label::new(Some(exemplo.duracao));
-    duracao.add_css_class("duracao");
-    duracao.set_halign(gtk::Align::End);
-    duracao.set_valign(gtk::Align::End);
-    duracao.set_margin_end(8);
-    duracao.set_margin_bottom(8);
-    miniatura.add_overlay(&duracao);
-
-    let clique = gtk::GestureClick::new();
-    let titulo_clique = exemplo.titulo.to_string();
-    clique.connect_released(move |_, _, _, _| {
-        println!("vídeo selecionado: {titulo_clique}");
-    });
-    miniatura.add_controller(clique);
+    if video.ao_vivo {
+        let etiqueta = etiqueta_miniatura("AO VIVO");
+        etiqueta.add_css_class("ao-vivo");
+        miniatura.add_overlay(&etiqueta);
+    } else if let Some(segundos) = video.duracao_segundos {
+        let etiqueta = etiqueta_miniatura(&formato::duracao(Some(segundos)));
+        miniatura.add_overlay(&etiqueta);
+    }
 
     cartao.append(&miniatura);
 
@@ -491,9 +716,11 @@ fn montar_cartao(exemplo: &Exemplo) -> gtk::Box {
     info.set_margin_top(12);
     info.set_hexpand(true);
 
-    let avatar = gtk::Label::new(Some(exemplo.inicial));
+    let canal = video.canal.as_deref().unwrap_or("canal desconhecido");
+
+    let avatar = gtk::Label::new(Some(&inicial(canal)));
     avatar.add_css_class("avatar-canal");
-    avatar.add_css_class(exemplo.classe_avatar);
+    avatar.add_css_class(classe_avatar(indice));
     avatar.set_size_request(36, 36);
     avatar.set_halign(gtk::Align::Center);
     avatar.set_valign(gtk::Align::Start);
@@ -502,7 +729,7 @@ fn montar_cartao(exemplo: &Exemplo) -> gtk::Box {
     textos.set_hexpand(true);
     textos.set_valign(gtk::Align::Start);
 
-    let titulo = gtk::Label::new(Some(exemplo.titulo));
+    let titulo = gtk::Label::new(Some(&video.titulo));
     titulo.add_css_class("titulo-video");
     titulo.set_wrap(true);
     titulo.set_wrap_mode(gtk::pango::WrapMode::WordChar);
@@ -512,29 +739,28 @@ fn montar_cartao(exemplo: &Exemplo) -> gtk::Box {
     titulo.set_halign(gtk::Align::Fill);
     titulo.set_hexpand(true);
 
-    let linha_canal = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    linha_canal.set_halign(gtk::Align::Start);
+    let canal_rotulo = gtk::Label::new(Some(canal));
+    canal_rotulo.add_css_class("canal");
+    canal_rotulo.set_xalign(0.0);
+    canal_rotulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
-    let canal = gtk::Label::new(Some(exemplo.canal));
-    canal.add_css_class("canal");
-    canal.set_xalign(0.0);
-    linha_canal.append(&canal);
+    let mut partes = vec![formato::visualizacoes_compactas(video.visualizacoes)];
 
-    if exemplo.verificado {
-        let selo = gtk::Image::from_icon_name("object-select-symbolic");
-        selo.add_css_class("verificado");
-        selo.set_pixel_size(12);
-        selo.set_valign(gtk::Align::Center);
-        linha_canal.append(&selo);
+    if let Some(publicado) = video
+        .publicado_em
+        .as_deref()
+        .and_then(formato::tempo_relativo)
+    {
+        partes.push(publicado);
     }
 
-    let meta = gtk::Label::new(Some(exemplo.meta));
+    let meta = gtk::Label::new(Some(&partes.join(" • ")));
     meta.add_css_class("meta");
     meta.set_xalign(0.0);
     meta.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
     textos.append(&titulo);
-    textos.append(&linha_canal);
+    textos.append(&canal_rotulo);
     textos.append(&meta);
 
     let menu = botao_icone("view-more-horizontal-symbolic", 18);
@@ -548,23 +774,47 @@ fn montar_cartao(exemplo: &Exemplo) -> gtk::Box {
 
     cartao.append(&info);
 
+    let clique = gtk::GestureClick::new();
+    clique.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let sender_clique = sender.clone();
+    let url = video.url.clone();
+    let titulo_clique = video.titulo.clone();
+    clique.connect_released(move |_, _, _, _| {
+        sender_clique.input(Mensagem::AbrirVideo {
+            url: url.clone(),
+            titulo: titulo_clique.clone(),
+        });
+    });
+    cartao.add_controller(clique);
+
     cartao
 }
 
-fn caminho_exemplo(nome: &str) -> PathBuf {
-    let base = std::env::var("XDG_CACHE_HOME")
-        .ok()
-        .filter(|diretorio| !diretorio.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .filter(|diretorio| !diretorio.trim().is_empty())
-                .map(|diretorio| PathBuf::from(diretorio).join(".cache"))
-        })
-        .unwrap_or_else(std::env::temp_dir);
+fn etiqueta_miniatura(texto: &str) -> gtk::Label {
+    let etiqueta = gtk::Label::new(Some(texto));
+    etiqueta.add_css_class("duracao");
+    etiqueta.set_halign(gtk::Align::End);
+    etiqueta.set_valign(gtk::Align::End);
+    etiqueta.set_margin_end(8);
+    etiqueta.set_margin_bottom(8);
+    etiqueta
+}
 
-    base.join("rusttube").join("exemplos").join(nome)
+fn inicial(canal: &str) -> String {
+    canal
+        .trim()
+        .chars()
+        .next()
+        .map(|caractere| caractere.to_uppercase().collect())
+        .unwrap_or_else(|| "?".to_string())
+}
+
+fn classe_avatar(indice: usize) -> &'static str {
+    const CLASSES: [&str; 6] = [
+        "avatar-1", "avatar-2", "avatar-3", "avatar-4", "avatar-5", "avatar-6",
+    ];
+
+    CLASSES[indice % CLASSES.len()]
 }
 
 fn botao_icone(icone: &str, tamanho: i32) -> gtk::Button {

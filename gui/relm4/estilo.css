@@ -263,6 +263,21 @@ button.chip-ativo:hover {
   font-weight: 700;
 }
 
+.duracao.ao-vivo {
+  background-color: #cc0000;
+  padding: 2px 6px;
+}
+
+.estado {
+  color: #aaaaaa;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.estado.erro {
+  color: #ff6b6b;
+}
+
 .titulo-video {
   color: #f1f1f1;
   font-size: 14px;
