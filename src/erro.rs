@@ -18,6 +18,11 @@ pub enum Erro {
         codigo: Option<i32>,
         saida_erro: String,
     },
+    ArgumentoAusente(String),
+    RespostaInvalida {
+        programa: String,
+        motivo: String,
+    },
 }
 
 impl fmt::Display for Erro {
@@ -45,6 +50,12 @@ impl fmt::Display for Erro {
                     write!(f, ": {saida_erro}")?;
                 }
                 Ok(())
+            }
+            Self::ArgumentoAusente(argumento) => {
+                write!(f, "falta o argumento: {argumento}")
+            }
+            Self::RespostaInvalida { programa, motivo } => {
+                write!(f, "{programa} devolveu uma resposta inesperada: {motivo}")
             }
         }
     }

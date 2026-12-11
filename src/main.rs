@@ -1,6 +1,7 @@
 mod comando;
 mod diagnostico;
 mod erro;
+mod formato;
 mod player;
 mod ytdlp;
 
@@ -17,7 +18,8 @@ fn main() -> ExitCode {
 }
 
 fn executar() -> Result<(), erro::Erro> {
-    let comando = std::env::args().nth(1);
+    let mut argumentos = std::env::args().skip(1);
+    let comando = argumentos.next();
 
     match comando.as_deref() {
         None | Some("ajuda") | Some("--ajuda") | Some("-h") => {
@@ -29,8 +31,51 @@ fn executar() -> Result<(), erro::Erro> {
             Ok(())
         }
         Some("diagnostico") => diagnostico::executar(),
+        Some("buscar") => {
+            let termo = argumentos.collect::<Vec<_>>().join(" ");
+            executar_busca(&termo)
+        }
         Some(desconhecido) => Err(erro::Erro::ComandoDesconhecido(desconhecido.to_string())),
     }
+}
+
+fn executar_busca(termo: &str) -> Result<(), erro::Erro> {
+    let termo = termo.trim();
+
+    if termo.is_empty() {
+        return Err(erro::Erro::ArgumentoAusente("buscar <termo>".to_string()));
+    }
+
+    let videos = ytdlp::buscar(termo, ytdlp::LIMITE_PADRAO)?;
+
+    if videos.is_empty() {
+        println!("nenhum resultado para: {termo}");
+        return Ok(());
+    }
+
+    let quantidade = if videos.len() == 1 {
+        "1 resultado".to_string()
+    } else {
+        format!("{} resultados", videos.len())
+    };
+
+    println!("{quantidade} para \"{termo}\":");
+    println!();
+
+    for (indice, video) in videos.iter().enumerate() {
+        let canal = video.canal.as_deref().unwrap_or("canal desconhecido");
+
+        println!("{}. {}", indice + 1, video.titulo);
+        println!(
+            "   {canal} · {} · {}",
+            formato::duracao(video.duracao_segundos),
+            formato::visualizacoes(video.visualizacoes)
+        );
+        println!("   {}", video.url);
+        println!();
+    }
+
+    Ok(())
 }
 
 fn imprimir_ajuda() {
@@ -42,12 +87,12 @@ Uso:
   rusttube <comando>
 
 Comandos:
-  diagnostico    mostra yt-dlp, mpv e o caminho do socket IPC
-  ajuda          mostra esta ajuda
-  versao         mostra a versão
+  buscar <termo>   busca vídeos via yt-dlp
+  diagnostico      mostra yt-dlp, mpv e o caminho do socket IPC
+  ajuda            mostra esta ajuda
+  versao           mostra a versão
 
 Planejados:
-  buscar <termo>   busca vídeos via yt-dlp
   tocar <url>      abre um vídeo no mpv"
     );
 }

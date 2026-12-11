@@ -6,6 +6,7 @@ description = "Player de YouTube leve para Linux"
 publish = false
 
 [dependencies]
+serde_json = "1"
 
 [profile.release]
 lto = "thin"

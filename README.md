@@ -4,9 +4,9 @@ Player de YouTube leve para **Linux**, escrito em **Rust** com **GTK3**.
 A busca e os metadados vêm do **yt-dlp**; a reprodução fica com o **mpv**.
 Sem WebEngine, sem Electron e sem a API oficial do YouTube no MVP.
 
-> **Status:** Parte 1 concluída — estrutura do projeto, documentação e
-> diagnóstico de dependências. A busca e a reprodução entram nas próximas
-> partes.
+> **Status:** Parte 2 concluída — estrutura, documentação, diagnóstico e busca
+> de vídeos via `yt-dlp`. A reprodução com `mpv` e a interface GTK3 entram nas
+> próximas partes.
 
 ## Por que esta stack
 
@@ -18,7 +18,7 @@ Sem WebEngine, sem Electron e sem a API oficial do YouTube no MVP.
 
 ## Dependências
 
-- Rust 1.75 ou mais novo (testado com 1.100).
+- Rust recente (testado com 1.100).
 - GTK3 de desenvolvimento.
 - `yt-dlp` atualizado.
 - `mpv`.
@@ -39,6 +39,9 @@ cargo build --release
 
 # diagnóstico do ambiente (yt-dlp, mpv e caminho do socket)
 cargo run -- diagnostico
+
+# busca de vídeos no YouTube (10 resultados, sem baixar mídia)
+cargo run -- buscar "big buck bunny"
 
 # ajuda
 cargo run -- --ajuda
@@ -66,8 +69,9 @@ src/
   comando.rs       execução de programas externos
   diagnostico.rs   verificação de yt-dlp, mpv e ambiente
   erro.rs          erros do aplicativo
+  formato.rs       formatação de duração e visualizações
   player.rs        integração com o mpv (cresce na Parte 3)
-  ytdlp.rs         busca e metadados via yt-dlp (cresce na Parte 2)
+  ytdlp.rs         busca via yt-dlp e interpretação do JSON
 ```
 
 ## Documentos
