@@ -923,9 +923,6 @@ fn montar_topo(
     let topo = gtk::CenterBox::new();
     topo.add_css_class("topo");
 
-    let hamburguer = botao_icone("open-menu-symbolic", 24);
-    hamburguer.set_tooltip_text(Some("Menu"));
-
     let marca = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     marca.set_valign(gtk::Align::Center);
 
@@ -945,11 +942,7 @@ fn montar_topo(
     marca.append(&play);
     marca.append(&nome);
     marca.append(&br);
-
-    let inicio = gtk::Box::new(gtk::Orientation::Horizontal, 14);
-    inicio.append(&hamburguer);
-    inicio.append(&marca);
-    topo.set_start_widget(Some(&inicio));
+    topo.set_start_widget(Some(&marca));
 
     let entrada = gtk::Entry::new();
     entrada.add_css_class("busca");
@@ -959,10 +952,6 @@ fn montar_topo(
     entrada.set_width_chars(1);
     entrada.set_max_width_chars(1);
     entrada.set_valign(gtk::Align::Center);
-
-    let atalho = botao_icone("input-keyboard-symbolic", 18);
-    atalho.add_css_class("busca-atalho");
-    atalho.set_tooltip_text(Some("Atalhos de teclado"));
 
     let acao = botao_icone("system-search-symbolic", 20);
     acao.add_css_class("busca-acao");
@@ -975,33 +964,9 @@ fn montar_topo(
     caixa_busca.set_overflow(gtk::Overflow::Hidden);
     caixa_busca.set_valign(gtk::Align::Center);
     caixa_busca.append(&entrada);
-    caixa_busca.append(&atalho);
     caixa_busca.append(&acao);
 
-    let microfone = botao_icone("audio-input-microphone-symbolic", 20);
-    microfone.add_css_class("mic");
-    microfone.set_tooltip_text(Some("Pesquisar por voz"));
-
-    let centro = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-    centro.set_valign(gtk::Align::Center);
-    centro.append(&caixa_busca);
-    centro.append(&microfone);
-    topo.set_center_widget(Some(&centro));
-
-    let criar = gtk::Button::new();
-    criar.add_css_class("criar");
-    let conteudo_criar = gtk::Box::new(gtk::Orientation::Horizontal, 7);
-    conteudo_criar.set_halign(gtk::Align::Center);
-    let mais = gtk::Image::from_icon_name("list-add-symbolic");
-    mais.set_pixel_size(18);
-    let rotulo_criar = gtk::Label::new(Some("Criar"));
-    rotulo_criar.add_css_class("rotulo-criar");
-    conteudo_criar.append(&mais);
-    conteudo_criar.append(&rotulo_criar);
-    criar.set_child(Some(&conteudo_criar));
-
-    let sino = botao_icone("preferences-system-notifications-symbolic", 22);
-    sino.set_tooltip_text(Some("Notificações"));
+    topo.set_center_widget(Some(&caixa_busca));
 
     let avatar = gtk::MenuButton::new();
     avatar.add_css_class("avatar-botao");
@@ -1011,7 +976,7 @@ fn montar_topo(
     letra.set_halign(gtk::Align::Center);
     letra.set_valign(gtk::Align::Center);
     avatar.set_child(Some(&letra));
-    avatar.set_tooltip_text(Some("Conta e sair"));
+    avatar.set_tooltip_text(Some("Menu"));
 
     let menu = gtk::Popover::new();
     let menu_caixa = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -1051,8 +1016,6 @@ fn montar_topo(
 
     let fim = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     fim.set_valign(gtk::Align::Center);
-    fim.append(&criar);
-    fim.append(&sino);
     fim.append(&avatar);
     topo.set_end_widget(Some(&fim));
 
@@ -1073,8 +1036,6 @@ fn montar_topo(
 fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets) {
     let corpo = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     corpo.set_vexpand(true);
-
-    corpo.append(&montar_lateral());
 
     let principal = gtk::Box::new(gtk::Orientation::Vertical, 0);
     principal.set_hexpand(true);
@@ -1138,48 +1099,6 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
             botao_mais,
         },
     )
-}
-
-fn montar_lateral() -> gtk::Box {
-    let lateral = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    lateral.add_css_class("barra-lateral");
-    lateral.set_size_request(72, -1);
-    lateral.set_valign(gtk::Align::Start);
-
-    lateral.append(&item_lateral("go-home-symbolic", "Início", true));
-    lateral.append(&item_lateral(
-        "media-playback-start-symbolic",
-        "Shorts",
-        false,
-    ));
-    lateral.append(&item_lateral("playlist-symbolic", "Inscrições", false));
-    lateral.append(&item_lateral("avatar-default-symbolic", "Você", false));
-
-    lateral
-}
-
-fn item_lateral(icone: &str, rotulo: &str, ativo: bool) -> gtk::Button {
-    let botao = gtk::Button::new();
-    botao.add_css_class("lateral");
-    if ativo {
-        botao.add_css_class("lateral-ativo");
-    }
-    botao.set_cursor_from_name(Some("pointer"));
-
-    let caixa = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    caixa.set_halign(gtk::Align::Center);
-    caixa.set_valign(gtk::Align::Center);
-
-    let imagem = gtk::Image::from_icon_name(icone);
-    imagem.set_pixel_size(24);
-
-    let texto = gtk::Label::new(Some(rotulo));
-
-    caixa.append(&imagem);
-    caixa.append(&texto);
-    botao.set_child(Some(&caixa));
-
-    botao
 }
 
 fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> gtk::ScrolledWindow {
@@ -1482,14 +1401,8 @@ fn montar_cartao(
     textos.append(&canal_rotulo);
     textos.append(&meta);
 
-    let menu = botao_icone("view-more-horizontal-symbolic", 18);
-    menu.add_css_class("menu");
-    menu.set_valign(gtk::Align::Start);
-    menu.set_tooltip_text(Some("Mais opções"));
-
     info.append(&avatar);
     info.append(&textos);
-    info.append(&menu);
 
     cartao.append(&info);
 

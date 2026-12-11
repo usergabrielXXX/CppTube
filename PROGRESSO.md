@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 19:26 -04
+> **Última atualização:** 2026-12-11 19:34 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -259,6 +259,13 @@
   expirado. Mitigação: fallback de formato yt-dlp mais amplo e
   `--demuxer-readahead-secs=30`.
 - Validação: `cargo test` (32), `cargo fmt`, `cargo clippy -- -D warnings`.
+
+### 2026-12-11 19:34 -04 — limpeza da UI
+
+- Removidos elementos não conectados da interface: menu hambúrguer, sidebar,
+  botão de microfone, "Criar", sino, atalho de teclado na busca e menu "mais
+  opções" dos cards. Mantidos logo, busca, menu do avatar (tendências,
+  SponsorBlock, sair) e controles do player.
 
 ## Próximos passos
 
