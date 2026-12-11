@@ -8,14 +8,14 @@ substitui o `PROCESSO.md` antigo (cliente completo em C++/Qt), preservado em
 
 ## 1. Objetivo
 
-Um player de YouTube **leve e Linux-first**, com busca, reprodução, fila e
-histórico. O foco é consumir poucos recursos: nada de WebEngine, Electron ou
-JavaScript do site rodando permanentemente.
+Um player de YouTube **leve e Linux-first**, com tendências, busca, reprodução,
+fila e histórico. O foco é consumir poucos recursos: nada de WebEngine, Electron
+ou JavaScript do site rodando permanentemente.
 
 ## 2. Não objetivos (por agora)
 
 - Clone completo da interface do YouTube.
-- Login Google, comentários, curtidas e inscrições via API oficial.
+- Login Google, comentários, curtidas e inscrições via OAuth.
 - Suporte a Windows no curto prazo.
 - Reprodução dentro da janela do app (embutir libmpv fica para depois).
 - Bloqueio de anúncios como recurso de produto (o `yt-dlp` extrai o stream
@@ -28,7 +28,9 @@ JavaScript do site rodando permanentemente.
 | Linguagem | Rust, edição 2021 |
 | Interface | GTK4 + libadwaita via Relm4 0.11, Linux-first |
 | Licença da UI | GTK4/libadwaita (LGPL) e Relm4 (MIT/Apache) |
-| Busca/metadados | `yt-dlp` em processo separado, saída JSON |
+| Busca/metadados | YouTube Data API v3 como fonte principal; `yt-dlp` como fallback |
+| Chave da API | `~/.config/rusttube/config.json` com permissão `600`, ou `RUSTTUBE_YOUTUBE_API_KEY` |
+| Chamadas da API | `curl` com a chave no cabeçalho `X-Goog-Api-Key`, passada pela entrada padrão |
 | Reprodução | `mpv` em processo separado, **online por streaming** |
 | Download | Só por comando explícito, em fase futura; nada é salvo por padrão |
 | Controle do player | IPC JSON em socket Unix (`--input-ipc-server`) |
@@ -36,57 +38,86 @@ JavaScript do site rodando permanentemente.
 | Configuração | XDG (`~/.config/rusttube`, `~/.cache/rusttube`) |
 | Nomes | Funções, variáveis, tipos e comentários em português |
 | Commits | Pequenos, por etapa concluída |
-| Segredos | Fora do git; `config.json` ignorado |
+| Segredos | Fora do git; `config.json` ignorado e, de preferência, fora da árvore |
+
+A chave **nunca** vai para URL, linha de comando, log ou commit. O diagnóstico
+mostra apenas se ela existe. A variável de ambiente vence o arquivo.
 
 ## 4. Arquitetura
 
 ```
-┌────────────────────┐   JSON (busca/metadados)   ┌──────────┐
-│ RustTube (Relm4)   │ ─────────────────────────> │  yt-dlp  │
-│ UI, fila, config   │                            └──────────┘
-│                    │   JSON IPC (socket Unix)   ┌──────────┐
-│                    │ <────────────────────────> │   mpv    │──VA-API──> tela
-└────────────────────┘                            └──────────┘
+                        YouTube Data API v3
+                     (tendências, busca, metadados)
+                              ▲
+                              │ HTTPS + X-Goog-Api-Key
+┌────────────────────┐        │
+│ RustTube (Relm4)   │────────┘
+│ UI, fila, config   │
+│                    │   fallback de busca   ┌──────────┐
+│                    │──────────────────────>│  yt-dlp  │
+│                    │   JSON IPC (socket)   └──────────┘
+│                    │<────────────────────> ┌──────────┐
+└────────────────────┘                       │   mpv    │──VA-API──> tela
+                                             └──────────┘
 ```
 
-Fluxo de reprodução:
+Fluxo de busca e reprodução:
 
-1. O usuário busca ou cola uma URL.
-2. O app chama o `yt-dlp` para obter metadados e resultados.
-3. Ao tocar, o app inicia o `mpv` (uma vez) com um socket IPC.
-4. O app envia `loadfile <url> append-play` e acompanha o estado pelo socket.
-5. O `mpv` resolve a URL com o próprio hook do `yt-dlp` e toca com VA-API.
+1. A interface pede tendências, categoria ou busca.
+2. `fonte.rs` usa a API oficial quando há chave; se a chamada falhar (cota,
+   rede ou chave), a busca cai para o `yt-dlp`. Tendências e categorias exigem
+   a API.
+3. As miniaturas são baixadas em paralelo para `~/.cache/rusttube/miniaturas/`.
+4. Ao clicar em um cartão, o app inicia o `mpv` (uma vez) com um socket IPC.
+5. O app envia `loadfile <url> replace`; o `mpv` resolve a URL com o próprio
+   hook do `yt-dlp` e toca com VA-API.
 
 Por que não extrair a URL direta no app: URLs de stream expiram e exigem
 cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
 
+### Cota da API
+
+A cota padrão é de **10.000 unidades por dia**:
+
+| Chamada | Uso | Custo |
+| --- | --- | --- |
+| `videos.list` (`chart=mostPopular`) | tendências | 1 |
+| `videos.list` (por IDs) | detalhes de até 50 vídeos | 1 |
+| `videoCategories.list` | categorias dos chips | 1 |
+| `channels.list` | dados de canal | 1 |
+| `search.list` | busca por termo | 100 |
+
+Uma busca pela interface custa até **101 unidades**. A cota é gasta apenas
+quando a API responde; o fallback para `yt-dlp` não usa a chave.
+
 ## 5. Módulos
 
 - `main.rs`: parsing do CLI e despacho de comandos.
-- `comando.rs`: execução de processos externos com captura de saída.
+- `comando.rs`: execução de processos externos, inclusive com entrada padrão.
+- `configuracao.rs`: leitura da chave fora do repositório e caminhos XDG.
 - `diagnostico.rs`: versões e verificação do ambiente.
 - `erro.rs`: tipo de erro do app, com mensagens em português.
-- `formato.rs`: formatação de duração e contagem de visualizações.
-- `ytdlp.rs`: busca via `ytsearch`, interpretação do JSON e `VideoResumo`.
+- `fonte.rs`: escolha entre API e `yt-dlp`, tendências e miniaturas.
+- `formato.rs`: duração, visualizações compactas e tempo relativo.
+- `interface.rs`: janela Relm4/GTK4, busca, chips, cards e clique para tocar.
 - `player.rs`: processo do mpv, socket IPC, controles e estado.
-- `interface.rs`: janela Relm4/GTK4, resultados, fila e atalhos (Parte 4).
+- `video.rs`: tipo comum `VideoResumo` das duas fontes.
+- `youtube.rs`: cliente da YouTube Data API v3 e cache de miniaturas.
+- `ytdlp.rs`: busca via `ytsearch` e interpretação do JSON.
 - `gui/relm4/estilo.css`: tema escuro e layout da interface.
-- `gui/relm4/baixar-exemplos.sh`: miniaturas de exemplo para o protótipo.
-- `configuracao.rs`: preferências e caminhos XDG (Parte 4/5).
 
 ## 6. Fases
 
 1. **Estrutura + documentação + diagnóstico** (concluída).
 2. **Busca via yt-dlp** (concluída): `--flat-playlist -J`, parsing dos campos
-   usados (id, título, canal, duração, visualizações, miniaturas) e comando
-   `rusttube buscar <termo>` com 10 resultados.
+   usados e comando `rusttube buscar <termo>`.
 3. **Player mpv + IPC** (concluída): inicia o mpv uma vez, carrega a URL,
-   pausa, retoma, seek, volume, status (fim/ocioso) e encerramento. O log do
-   player fica em `~/.cache/rusttube/mpv.log`.
-4. **Interface GTK4/Relm4**: cabeçalho, busca, chips, sidebar, grade de cards
-   e barra de player. Assina os eventos do mpv para detectar fim e falhas de
-   reprodução em tempo real. O protótipo visual está pronto; faltam busca real,
-   miniaturas, clique para tocar e controles na janela.
+   pausa, retoma, seek, volume, status e encerramento.
+4. **Interface GTK4/Relm4 + API oficial** (concluída): tendências reais,
+   busca com fallback, chips de categoria, miniaturas em cache, datas
+   relativas, selo de ao vivo, clique para tocar e atualização pelo menu.
+   Os controles do player continuam pela CLI; assinar eventos do mpv para
+   refletir fim/falhas na janela fica para a próxima etapa.
 5. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
 6. **Opcional**: embutir o vídeo com libmpv; legendas; SponsorBlock.
 
@@ -101,15 +132,19 @@ Cada fase termina com build limpo, teste manual e commit.
 
 ## 8. Riscos
 
-- **yt-dlp desatualizado** quebra com frequência. O app deve detectar falha e
-  orientar a atualização. A versão do apt (2024.04.09) já está velha.
+- **yt-dlp desatualizado** quebra com frequência. O app detecta a falha e
+  orienta a atualização. A versão do apt (2024.04.09) já está velha.
+- **Cota da API**: 10.000 unidades/dia por padrão. Buscas custam 100 cada;
+  quando a cota acaba, a busca cai para o `yt-dlp`.
+- **Chave exposta**: restringir a chave à YouTube Data API v3 no Google Cloud,
+  manter o arquivo com permissão `600` e nunca versioná-lo. Se ela vazar,
+  revogar e criar outra.
 - **Codecs**: a GPU Ivy Bridge acelera só H.264. VP9/AV1 caem em software;
   forçar `avc1` e limitar a 720p é o padrão seguro.
 - **Termos de uso**: extração de stream é uso pessoal; não é o caminho oficial.
-- **mpv ausente**: o diagnóstico deve avisar; instalar é um pacote.
+- **mpv ausente**: o diagnóstico avisa; instalar é um pacote.
 - **GTK4 + libadwaita** estão instalados (runtime) e os pacotes de
-  desenvolvimento são `libgtk-4-dev` e `libadwaita-1-dev`. O Relm4 depende
-  dessas bibliotecas do sistema.
+  desenvolvimento são `libgtk-4-dev` e `libadwaita-1-dev`.
 - **Windows** exigiria MSYS2/GTK4 ou outra UI; o núcleo (yt-dlp + mpv) é
   portátil, então a troca não exigiria reescrever a lógica.
 
@@ -118,15 +153,16 @@ Cada fase termina com build limpo, teste manual e commit.
 - Comentários, nomes de funções, variáveis e tipos em português.
 - Commits pequenos e descritivos, uma etapa por vez.
 - Erros sempre visíveis ao usuário, sem silenciar.
-- Nada de segredo no git; `config.json` e afins ficam fora.
+- Nada de segredo no git; chave, `config.json` e afins ficam fora.
+- A chave não aparece em URL, `argv`, log ou mensagem de erro.
 - Não introduzir WebEngine/Electron.
 - Preferir o mínimo de dependências; justificar cada crate nova.
 
 ## 10. Pendências
 
 - Licença do projeto.
-- Formato da configuração (TOML?) e local exato dos arquivos.
-- Miniaturas: baixar e cachear ou começar sem?
+- Assinar eventos do mpv para refletir fim e falhas na interface.
+- Formato de preferências adicionais (a chave já usa JSON em XDG).
 - Inscrições: RSS dos canais (sem login) é suficiente?
 - Embutir o vídeo no futuro ou manter janela separada do mpv?
 - Atualização automática do yt-dlp ou apenas aviso?

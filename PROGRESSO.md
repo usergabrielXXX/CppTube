@@ -4,34 +4,36 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 03:07 -04
+> **Última atualização:** 2026-12-11 03:55 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
-> **Último commit:** `273374e` (protótipo Relm4/GTK4)
+> **Último commit de código:** `d67b534` (miniaturas 640x480)
 
 ## Estado em uma olhada
 
 - **Produto:** player de YouTube leve, Linux-first, em Rust.
-- **Interface:** definitivamente **GTK4 + libadwaita via Relm4**; o protótipo
-  visual está pronto e o Slint foi removido do projeto e do computador.
+- **Interface:** definitivamente **GTK4 + libadwaita via Relm4**; a janela já
+  usa dados reais e o Slint foi removido do projeto e do computador.
 - **Reprodução:** `mpv` em processo separado, por **streaming** (não baixa por
   padrão). Download só por comando explícito, em fase futura.
-- **Busca/metadados:** `yt-dlp` em processo separado, saída JSON.
+- **Busca/metadados:** **YouTube Data API v3** como fonte principal, com
+  fallback automático para o `yt-dlp`. A chave fica fora do repositório.
 - **Parte 1 concluída:** renomeação, documentação, esqueleto Rust e diagnóstico.
-- **Parte 2 concluída:** `rusttube buscar <termo>` com 10 resultados, tipos em
-  português e testes unitários do JSON.
+- **Parte 2 concluída:** `rusttube buscar <termo>` com busca e testes do JSON.
 - **Parte 3 concluída:** mpv iniciado uma vez, socket IPC e comandos
   `tocar`, `pausar`, `continuar`, `alternar-pausa`, `avancar`, `voltar`,
   `volume`, `status`, `parar` e `sair`.
-- **Protótipo Relm4:** tela inspirada no YouTube desktop, com cabeçalho,
-  sidebar, chips, grade 3x2 e cartões; PSS **~96 MB** e **0% de CPU** em
-  repouso no release. Detalhes em `gui/relm4/LEIAME.md`.
+- **Parte 4 concluída:** interface com tendências reais do Brasil, busca,
+  chips de categoria, miniaturas em cache, datas relativas, selo de ao vivo,
+  clique para tocar e atualização pelo menu.
 - **Ambiente:** mpv 0.37.0; yt-dlp 2026.12.06 (binário oficial em
-  `~/.local/bin`, com prioridade no PATH); GTK 4.14.5 e libadwaita 1.5.0.
-- **Streaming validado:** mpv tocou YouTube via IPC, h264 720p, `hwdec=vaapi`,
-  PSS ~109 MB e ~17% de CPU em uma janela de 960x540.
-- **Próximo:** ligar a busca real, as miniaturas e os controles do mpv na
-  interface Relm4.
+  `~/.local/bin`, com prioridade no PATH); GTK 4.14.5 e libadwaita 1.5.0;
+  curl 8.5.0.
+- **Streaming validado:** mpv tocou YouTube via IPC, h264 720p, `hwdec=vaapi`.
+  Com a interface nova, o app ficou em **PSS ~95 MB** e o mpv em **~149 MB**
+  tocando 720p.
+- **Próximo:** assinar os eventos do mpv (fim e falhas) e expor os controles
+  na janela; depois, fila, histórico e inscrições por RSS.
 
 ## Linha do tempo
 
@@ -164,21 +166,65 @@
 - Validação após a limpeza: 13 testes, `cargo fmt --check`, `cargo clippy
   --all-targets -- -D warnings` e build release, todos limpos.
 
+### 2026-12-11 03:55 -04 — Parte 4: API oficial e interface real
+
+- Chave da **YouTube Data API v3** testada em `mostPopular` (BR), `search`,
+  `videos`, `videoCategories` e `channels`; sem restrição bloqueando o uso.
+- Chave guardada em `~/.config/rusttube/config.json` com permissão `600`, fora
+  do repositório. `RUSTTUBE_YOUTUBE_API_KEY` tem prioridade quando definida.
+  Nenhuma chave aparece no repositório nem no histórico do git.
+- Chamadas usam `curl` com `X-Goog-Api-Key` enviado pela entrada padrão; a
+  chave não entra em URL, `argv` ou log. O diagnóstico mostra só se ela existe.
+- Novos módulos: `configuracao.rs` (chave e XDG), `video.rs` (`VideoResumo`
+  comum), `youtube.rs` (cliente da API, parsing, erros e miniaturas),
+  `fonte.rs` (API → fallback `yt-dlp`, tendências e cache).
+- `formato.rs`: visualizações compactas e tempo relativo em português.
+- `main.rs`: comando `tendencias [n]` e busca usando `fonte::buscar`.
+- Interface reescrita para dados reais:
+  - tendências do Brasil na abertura, em até 12 cartões;
+  - busca por termo com contador de geração para descartar respostas antigas;
+  - chips **Tudo**, **Notícias** (25), **Jogos** (20) e **Música** (10) por
+    categoria oficial; os demais chips disparam buscas;
+  - miniaturas baixadas em paralelo (grupos de quatro) e cacheadas;
+  - duração, selo **AO VIVO**, canal, visualizações compactas e data relativa;
+  - clique no cartão abre o vídeo no mpv; linha de estado mostra erros;
+  - menu do avatar com **Atualizar tendências** e **Sair**.
+- Correção do clique: o `GestureClick` do cartão passou a usar
+  `PropagationPhase::Capture`; antes, o evento era engolido pela miniatura e
+  nenhum vídeo abria. Testado por XTEST no cartão e confirmado com
+  `rusttube status` (`tocando`, posição avançando).
+- Miniaturas mudaram de `maxres` (1280x720) para `standard` (640x480), que o
+  `ContentFit::Cover` recorta para 16:9. O cache caiu de ~2,9 MB para ~940 KB
+  e o PSS do app de **~112 MB** para **~95 MB**, com 12 miniaturas reais.
+- Testes manuais: `tendencias 3`, `buscar "jornal nacional"`, busca e clique na
+  janela, reprodução no mpv. O fallback para `yt-dlp` continua automático em
+  falha da API.
+- Validação final: **25 testes**, `cargo fmt --check`, `cargo clippy
+  --all-targets -- -D warnings` e `cargo build --release`, todos limpos.
+- Commits: `17ac7f3` (API + fallback), `041c7a0` (interface e clique) e
+  `d67b534` (miniaturas 640x480).
+
 ## Próximos passos
 
-1. Ligar a busca real (`ytdlp::buscar`), miniaturas do YouTube, clique para
-   tocar e controles do mpv na interface Relm4.
-2. Assinar os eventos do mpv (fim, falhas) e refletir o estado na janela.
-3. Parte 5: biblioteca (fila, histórico, inscrições por RSS, configuração).
+1. Assinar os eventos do mpv (fim, falhas, pausa) e refletir o estado na
+   janela, com controles de pausa, seek e volume.
+2. Parte 5: biblioteca (fila, histórico, inscrições por RSS e preferências).
+3. Avaliar renovação automática de tendências e limpeza do cache de miniaturas.
+4. Manter a chave restrita à YouTube Data API v3 e acompanhar a cota diária.
 
 ## Como retomar
 
 ```sh
 cd /home/gabriel/RustTube
-./gui/relm4/baixar-exemplos.sh   # opcional: miniaturas de exemplo
+
+# uma vez: configure a chave conforme o README.md
+cat ~/.config/rusttube/config.json   # confira se existe; não versionar
+
 cargo test
 cargo run -- interface
 cargo run -- diagnostico
+cargo run -- tendencias 6
+cargo run -- buscar "jornal nacional"
 cargo run -- tocar "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 cargo run -- status
 git log --oneline -5
@@ -190,10 +236,11 @@ WebEngine/Electron. Atualize este arquivo com data/hora antes de terminar.
 ## Comandos úteis
 
 ```sh
-# interface gráfica (experimento Relm4/GTK4)
+# interface gráfica (Relm4/GTK4)
 cargo run -- interface
 
-# busca no próprio RustTube (10 resultados)
+# tendências reais do Brasil e busca (API com fallback para yt-dlp)
+cargo run -- tendencias 12
 cargo run -- buscar "termo"
 
 # player controlado por IPC
@@ -205,7 +252,7 @@ cargo run -- volume 40
 cargo run -- parar
 cargo run -- sair
 
-# busca rápida no yt-dlp (sem baixar)
+# busca rápida no yt-dlp (sem baixar, sem gastar cota)
 yt-dlp "ytsearch5:termo" --flat-playlist -J
 
 # reprodução direta no mpv (streaming)
@@ -220,10 +267,14 @@ cargo run -- diagnostico
 - Licença do projeto ainda não definida; GTK4/libadwaita (LGPL) e Relm4
   (MIT/Apache) não impõem restrição ao código do app.
 - `yt-dlp` precisa ser atualizado e mantido; quebra quando o YouTube muda.
+- A API oficial tem cota padrão de **10.000 unidades/dia**; cada busca custa
+  até 101. Quando a cota acaba, a busca cai para o `yt-dlp`.
+- A chave deve ficar restrita à YouTube Data API v3, com o arquivo em `600`.
+  Se ela vazar, revogar e criar outra; nunca versionar.
 - O YouTube pode devolver **403 transitório** em URLs do googlevideo; tentar
   de novo costuma resolver. O log do mpv registra o caso.
 - Eventos de fim/falha do mpv ainda não são assinados; `status` e o log cobrem
-  o básico até a interface estar ligada ao player.
+  o básico até a interface refletir esses eventos.
 - O Relm4 depende de GTK4/libadwaita instalados no sistema (runtime e dev).
 - GPU Ivy Bridge acelera só H.264; VP9/AV1 caem em software.
 - Embutir o vídeo com libmpv é opcional e fica para depois.
