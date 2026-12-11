@@ -1,26 +1,81 @@
-# CppTube
+# RustTube
 
-Cliente de YouTube desktop escrito em C++ com Qt. Projeto pessoal.
+Player de YouTube leve para **Linux**, escrito em **Rust** com **GTK3**.
+A busca e os metadados vêm do **yt-dlp**; a reprodução fica com o **mpv**.
+Sem WebEngine, sem Electron e sem a API oficial do YouTube no MVP.
 
-> **Status:** repositório inicializado, ainda sem código-fonte. Os requisitos
-> (backend de dados, player, login e escopo) estão em definição.
+> **Status:** Parte 1 concluída — estrutura do projeto, documentação e
+> diagnóstico de dependências. A busca e a reprodução entram nas próximas
+> partes.
 
-## Stack prevista
+## Por que esta stack
 
-- C++ (padrão da linguagem a definir)
-- Qt 6 (Widgets ou QML/Quick a definir)
-- CMake como sistema de build
-- Testes: Qt Test ou Catch2 (a definir)
+- O motor de vídeo é o `mpv`, que já usa aceleração por hardware (VA-API).
+- O `yt-dlp` resolve busca, metadados e URLs de stream, sem chave de API.
+- O Rust cuida da UI, do JSON e do IPC com o `mpv`.
+- O consumo deve ficar bem abaixo de um navegador completo, porque não há
+  WebKit nem JavaScript do site rodando o tempo todo.
 
-## Escopo previsto
+## Dependências
 
-- Navegação e busca de vídeos
-- Reprodução de vídeo e áudio
-- Inscrições, playlists e histórico
-- Cache local de metadados
-- Suporte a Linux (máquina de desenvolvimento) e Windows
+- Rust 1.75 ou mais novo (testado com 1.100).
+- GTK3 de desenvolvimento.
+- `yt-dlp` atualizado.
+- `mpv`.
 
-## Como contribuir
+No Debian/Ubuntu/Linux Mint:
 
-Nenhuma decisão de arquitetura foi fechada ainda. As discussões de requisitos
-acontecem antes da implementação.
+```sh
+sudo apt install libgtk-3-dev mpv
+```
+
+O `yt-dlp` do apt costuma ficar desatualizado. Prefira o binário oficial ou
+`pipx`, e atualize quando o YouTube mudar algo.
+
+## Compilar e executar
+
+```sh
+cargo build --release
+
+# diagnóstico do ambiente (yt-dlp, mpv e caminho do socket)
+cargo run -- diagnostico
+
+# ajuda
+cargo run -- --ajuda
+```
+
+## Arquitetura
+
+```
+┌────────────────────┐   JSON (busca/metadados)   ┌──────────┐
+│  RustTube (GTK3)   │ ─────────────────────────> │  yt-dlp  │
+│  UI, fila, config  │                            └──────────┘
+│                    │   JSON IPC (socket Unix)   ┌──────────┐
+│                    │ <────────────────────────> │   mpv    │──VA-API──> tela
+└────────────────────┘                            └──────────┘
+```
+
+O `mpv` roda em processo separado no MVP. Isso mantém o app simples e permite
+medir o consumo real antes de cogitar embutir o vídeo com libmpv.
+
+## Estrutura
+
+```
+src/
+  main.rs          ponto de entrada e comandos do CLI
+  comando.rs       execução de programas externos
+  diagnostico.rs   verificação de yt-dlp, mpv e ambiente
+  erro.rs          erros do aplicativo
+  player.rs        integração com o mpv (cresce na Parte 3)
+  ytdlp.rs         busca e metadados via yt-dlp (cresce na Parte 2)
+```
+
+## Documentos
+
+- [`PROCESSO.md`](PROCESSO.md): escopo, decisões, fases, riscos e regras.
+- [`docs/FULL-CLIENT.md`](docs/FULL-CLIENT.md): plano antigo de um cliente
+  completo em C++/Qt, arquivado como referência.
+
+## Licença
+
+A definir.
