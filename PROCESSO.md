@@ -26,7 +26,8 @@ JavaScript do site rodando permanentemente.
 | Tema | Decisão |
 | --- | --- |
 | Linguagem | Rust, edição 2021 |
-| Interface | GTK3 (`gtk-rs`), Linux-first |
+| Interface | GTK4 + libadwaita via Relm4 0.11, Linux-first |
+| Licença da UI | GTK4/libadwaita (LGPL) e Relm4 (MIT/Apache) |
 | Busca/metadados | `yt-dlp` em processo separado, saída JSON |
 | Reprodução | `mpv` em processo separado, **online por streaming** |
 | Download | Só por comando explícito, em fase futura; nada é salvo por padrão |
@@ -41,8 +42,8 @@ JavaScript do site rodando permanentemente.
 
 ```
 ┌────────────────────┐   JSON (busca/metadados)   ┌──────────┐
-│  RustTube (GTK3)   │ ─────────────────────────> │  yt-dlp  │
-│  UI, fila, config  │                            └──────────┘
+│ RustTube (Relm4)   │ ─────────────────────────> │  yt-dlp  │
+│ UI, fila, config   │                            └──────────┘
 │                    │   JSON IPC (socket Unix)   ┌──────────┐
 │                    │ <────────────────────────> │   mpv    │──VA-API──> tela
 └────────────────────┘                            └──────────┘
@@ -68,7 +69,9 @@ cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
 - `formato.rs`: formatação de duração e contagem de visualizações.
 - `ytdlp.rs`: busca via `ytsearch`, interpretação do JSON e `VideoResumo`.
 - `player.rs`: processo do mpv, socket IPC, controles e estado.
-- `interface.rs`: janela GTK3, resultados, fila e atalhos (Parte 4).
+- `interface.rs`: janela Relm4/GTK4, resultados, fila e atalhos (Parte 4).
+- `gui/relm4/estilo.css`: tema escuro e layout da interface.
+- `gui/relm4/baixar-exemplos.sh`: miniaturas de exemplo para o protótipo.
 - `configuracao.rs`: preferências e caminhos XDG (Parte 4/5).
 
 ## 6. Fases
@@ -80,9 +83,10 @@ cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
 3. **Player mpv + IPC** (concluída): inicia o mpv uma vez, carrega a URL,
    pausa, retoma, seek, volume, status (fim/ocioso) e encerramento. O log do
    player fica em `~/.cache/rusttube/mpv.log`.
-4. **Interface GTK3**: campo de busca, lista de resultados, miniaturas,
-   controles e atalhos. Também assina os eventos do mpv para detectar fim e
-   falhas de reprodução em tempo real.
+4. **Interface GTK4/Relm4**: cabeçalho, busca, chips, sidebar, grade de cards
+   e barra de player. Assina os eventos do mpv para detectar fim e falhas de
+   reprodução em tempo real. O protótipo visual está pronto; faltam busca real,
+   miniaturas, clique para tocar e controles na janela.
 5. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
 6. **Opcional**: embutir o vídeo com libmpv; legendas; SponsorBlock.
 
@@ -103,10 +107,11 @@ Cada fase termina com build limpo, teste manual e commit.
   forçar `avc1` e limitar a 720p é o padrão seguro.
 - **Termos de uso**: extração de stream é uso pessoal; não é o caminho oficial.
 - **mpv ausente**: o diagnóstico deve avisar; instalar é um pacote.
-- **GTK3** está em fim de vida, mas é o que já está instalado e integrado ao
-  ambiente. GTK4 fica para uma migração futura, se fizer sentido.
-- **Windows** exigiria outra UI (Qt/Slint) ou MSYS2; o núcleo (yt-dlp + mpv)
-  é portátil, então a troca não exigiria reescrever a lógica.
+- **GTK4 + libadwaita** estão instalados (runtime) e os pacotes de
+  desenvolvimento são `libgtk-4-dev` e `libadwaita-1-dev`. O Relm4 depende
+  dessas bibliotecas do sistema.
+- **Windows** exigiria MSYS2/GTK4 ou outra UI; o núcleo (yt-dlp + mpv) é
+  portátil, então a troca não exigiria reescrever a lógica.
 
 ## 9. Regras do projeto
 

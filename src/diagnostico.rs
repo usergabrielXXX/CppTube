@@ -28,5 +28,5 @@ fn imprimir_dependencia(nome: &str, resultado: Result<String, Erro>) {
 fn imprimir_ambiente() {
     println!("socket do mpv: {}", player::caminho_socket().display());
     println!("log do mpv: {}", player::caminho_log().display());
-    println!("próxima parte: interface GTK3");
+    println!("próxima parte: interface Relm4/GTK4 ligada à busca");
 }

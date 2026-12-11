@@ -1,8 +1,8 @@
-# Protótipo Relm4/GTK4
+# Interface Relm4/GTK4
 
-Experimento visual do RustTube com **Relm4 0.11 + GTK4 + libadwaita**, inspirado
-no layout desktop do YouTube. Ele fica na branch `experimento/relm4` e não
-substitui o protótipo Slint até a decisão final.
+Interface do RustTube com **Relm4 0.11 + GTK4 + libadwaita**, inspirada no
+layout desktop do YouTube. Esta é a stack definitiva do projeto desde
+2026-12-11; o Slint foi removido.
 
 ## Como executar
 
@@ -16,8 +16,8 @@ cargo run -- interface
 Sem as miniaturas, os cards mostram um fundo escuro com o nome RustTube. As
 imagens ficam em `~/.cache/rusttube/exemplos/` e **não são versionadas**.
 
-A janela abre sem decoração para imitar a referência. Para fechar, use `Esc`
-ou clique no avatar e escolha **Sair**.
+A janela abre sem decoração em 1280x660. Para fechar, use `Esc` ou clique no
+avatar e escolha **Sair**.
 
 ## O que já está pronto
 
@@ -37,3 +37,8 @@ ou clique no avatar e escolha **Sair**.
 - Clicar no card ou nos chips ainda não navega nem toca nada.
 - A próxima etapa é ligar `ytdlp::buscar`, carregar miniaturas reais e os
   controles do `mpv`.
+
+## Consumo
+
+Medição do build release em repouso: **PSS ~96 MB**, RSS ~147 MB, **0% de
+CPU**. O binário tem ~891 KB; GTK4 e libadwaita vêm do sistema.

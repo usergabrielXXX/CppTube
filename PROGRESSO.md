@@ -4,16 +4,16 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 02:59 -04
-> **Branch:** `experimento/relm4`
+> **Última atualização:** 2026-12-11 03:07 -04
+> **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
-> **Último commit:** `dbbcd0b` (Parte 3)
+> **Último commit:** `273374e` (protótipo Relm4/GTK4)
 
 ## Estado em uma olhada
 
 - **Produto:** player de YouTube leve, Linux-first, em Rust.
-- **Interface:** em avaliação — protótipo Slint na `main` (não commitado) e
-  experimento Relm4/GTK4 nesta branch.
+- **Interface:** definitivamente **GTK4 + libadwaita via Relm4**; o protótipo
+  visual está pronto e o Slint foi removido do projeto e do computador.
 - **Reprodução:** `mpv` em processo separado, por **streaming** (não baixa por
   padrão). Download só por comando explícito, em fase futura.
 - **Busca/metadados:** `yt-dlp` em processo separado, saída JSON.
@@ -23,14 +23,15 @@
 - **Parte 3 concluída:** mpv iniciado uma vez, socket IPC e comandos
   `tocar`, `pausar`, `continuar`, `alternar-pausa`, `avancar`, `voltar`,
   `volume`, `status`, `parar` e `sair`.
-- **Experimento Relm4:** tela inspirada no YouTube desktop, com cabeçalho,
+- **Protótipo Relm4:** tela inspirada no YouTube desktop, com cabeçalho,
   sidebar, chips, grade 3x2 e cartões; PSS **~96 MB** e **0% de CPU** em
   repouso no release. Detalhes em `gui/relm4/LEIAME.md`.
 - **Ambiente:** mpv 0.37.0; yt-dlp 2026.12.06 (binário oficial em
-  `~/.local/bin`, com prioridade no PATH).
+  `~/.local/bin`, com prioridade no PATH); GTK 4.14.5 e libadwaita 1.5.0.
 - **Streaming validado:** mpv tocou YouTube via IPC, h264 720p, `hwdec=vaapi`,
   PSS ~109 MB e ~17% de CPU em uma janela de 960x540.
-- **Próximo:** decidir a stack de interface e ligar a busca real.
+- **Próximo:** ligar a busca real, as miniaturas e os controles do mpv na
+  interface Relm4.
 
 ## Linha do tempo
 
@@ -48,7 +49,8 @@
 ### 2026-12-11 01:08 -04 — novo escopo
 
 - `README.md` e `PROCESSO.md` reescritos para o player leve:
-  Rust + GTK3 + yt-dlp + mpv, sem WebEngine e sem API oficial no MVP.
+  Rust + interface gráfica + yt-dlp + mpv, sem WebEngine e sem API oficial no
+  MVP.
 
 ### 2026-12-11 01:09 -04 — esqueleto do projeto
 
@@ -122,12 +124,12 @@
   seguintes. Por enquanto, falhas são diagnosticadas por `status` (ocioso/fim)
   e pelo log; a UI da Parte 4 vai assinar os eventos do mpv.
 
-### 2026-12-11 02:59 -04 — experimento: interface com Relm4/GTK4
+### 2026-12-11 02:59 -04 — interface com Relm4/GTK4
 
 - Instalados `libgtk-4-dev` e `libadwaita-1-dev` (runtime já tinha GTK 4.14.5 e
   libadwaita 1.5.0).
 - Criada a branch `experimento/relm4` em um worktree separado, a partir de
-  `dbbcd0b`, para não misturar com o protótipo Slint ainda não commitado.
+  `dbbcd0b`, para avaliar a stack antes de descartar a tentativa anterior.
 - `relm4 0.11` com features `libadwaita` e `gnome_46` (casa com GTK 4.14 +
   Adwaita 1.5), `src/interface.rs` e `gui/relm4/estilo.css`.
 - Layout inspirado na referência do YouTube desktop: cabeçalho com busca
@@ -143,22 +145,36 @@
 - Validação: 13 testes, `cargo fmt --check`, `cargo clippy --all-targets --
   -D warnings` e build release, todos limpos.
 - Medição do release: **PSS ~96 MB**, RSS ~147 MB, **0% de CPU** em repouso;
-  binário de 891 KB (GTK/libadwaita vêm do sistema). Para comparação, o
-  protótipo Slint mede ~55 MB PSS.
+  binário de 891 KB (GTK/libadwaita vêm do sistema).
 - Captura final: `/tmp/opencode/relm4-final.png`.
+
+### 2026-12-11 03:07 -04 — GTK4/Relm4 é a interface definitiva
+
+- Decisão final: adotar **GTK4 + libadwaita via Relm4**; a tentativa anterior
+  com Slint foi descartada.
+- O experimento foi integrado à `main` por fast-forward (`273374e`), o worktree
+  e a branch `experimento/relm4` foram removidos.
+- Slint apagado por completo: código, `build.rs`, `gui/interface.slint`,
+  dependências, checkout, `target/`, fontes e cache do Cargo sob `~/.cargo`.
+- Documentação alinhada (`README.md`, `PROCESSO.md`, `PROGRESSO.md`,
+  `gui/relm4/LEIAME.md` e `src/diagnostico.rs`); nenhuma referência a Slint ou
+  GTK3 permanece.
+- Motivo da escolha: licença livre, visual nativo e integração com o desktop;
+  o custo é depender de GTK4/libadwaita do sistema e um PSS maior (~96 MB).
+- Validação após a limpeza: 13 testes, `cargo fmt --check`, `cargo clippy
+  --all-targets -- -D warnings` e build release, todos limpos.
 
 ## Próximos passos
 
-1. Decidir a interface definitiva: Slint (customizado, ~55 MB, GPLv3/comercial)
-   ou Relm4/GTK4 (nativo, ~96 MB, licença livre).
-2. Ligar a busca real (`ytdlp::buscar`), miniaturas do YouTube, clique para
-   tocar e controles do mpv na janela escolhida.
+1. Ligar a busca real (`ytdlp::buscar`), miniaturas do YouTube, clique para
+   tocar e controles do mpv na interface Relm4.
+2. Assinar os eventos do mpv (fim, falhas) e refletir o estado na janela.
 3. Parte 5: biblioteca (fila, histórico, inscrições por RSS, configuração).
 
 ## Como retomar
 
 ```sh
-cd /home/gabriel/RustTube-relm4   # worktree da branch experimento/relm4
+cd /home/gabriel/RustTube
 ./gui/relm4/baixar-exemplos.sh   # opcional: miniaturas de exemplo
 cargo test
 cargo run -- interface
@@ -201,15 +217,14 @@ cargo run -- diagnostico
 
 ## Pendências e riscos
 
-- Licença do projeto ainda não definida; o Slint exige GPLv3 ou comercial, o
-  Relm4/GTK4 é livre.
+- Licença do projeto ainda não definida; GTK4/libadwaita (LGPL) e Relm4
+  (MIT/Apache) não impõem restrição ao código do app.
 - `yt-dlp` precisa ser atualizado e mantido; quebra quando o YouTube muda.
 - O YouTube pode devolver **403 transitório** em URLs do googlevideo; tentar
   de novo costuma resolver. O log do mpv registra o caso.
 - Eventos de fim/falha do mpv ainda não são assinados; `status` e o log cobrem
-  o básico até a interface definitiva.
-- O Relm4 depende de GTK4/libadwaita do sistema; o Slint compila a maior parte
-  junto, mas pesa mais no binário e tem a questão da licença.
+  o básico até a interface estar ligada ao player.
+- O Relm4 depende de GTK4/libadwaita instalados no sistema (runtime e dev).
 - GPU Ivy Bridge acelera só H.264; VP9/AV1 caem em software.
 - Embutir o vídeo com libmpv é opcional e fica para depois.
 - Inscrições por RSS e download explícito ainda não foram decididos em detalhe.
