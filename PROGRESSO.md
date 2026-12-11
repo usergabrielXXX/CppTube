@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 03:55 -04
+> **Última atualização:** 2026-12-11 18:43 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `d67b534` (miniaturas 640x480)
@@ -15,9 +15,13 @@
 - **Interface:** definitivamente **GTK4 + libadwaita via Relm4**; a janela já
   usa dados reais e o Slint foi removido do projeto e do computador.
 - **Reprodução:** `mpv` em processo separado, por **streaming** (não baixa por
-  padrão). Download só por comando explícito, em fase futura.
+  padrão), controlado por IPC. Na interface, o vídeo é **embutido na janela**
+  em X11 (janela filha X11 + `--wid`); fora desse caso, cai para a janela
+  externa do mpv. Download só por comando explícito, em fase futura.
 - **Busca/metadados:** **YouTube Data API v3** como fonte principal, com
   fallback automático para o `yt-dlp`. A chave fica fora do repositório.
+- **SponsorBlock:** integração via API do SponsorBlock (sem script do mpv);
+  por padrão pula `sponsor`, `selfpromo` e `interaction` no fluxo da GUI.
 - **Parte 1 concluída:** renomeação, documentação, esqueleto Rust e diagnóstico.
 - **Parte 2 concluída:** `rusttube buscar <termo>` com busca e testes do JSON.
 - **Parte 3 concluída:** mpv iniciado uma vez, socket IPC e comandos
@@ -26,14 +30,17 @@
 - **Parte 4 concluída:** interface com tendências reais do Brasil, busca,
   chips de categoria, miniaturas em cache, datas relativas, selo de ao vivo,
   clique para tocar e atualização pelo menu.
+- **Controles na janela (base):** barra inferior com pausar/continuar,
+  voltar/avançar 10 s, seek, volume, parar e estado vindo dos eventos do mpv
+  (posição, pausa, fim e falha).
 - **Ambiente:** mpv 0.37.0; yt-dlp 2026.12.06 (binário oficial em
   `~/.local/bin`, com prioridade no PATH); GTK 4.14.5 e libadwaita 1.5.0;
   curl 8.5.0.
 - **Streaming validado:** mpv tocou YouTube via IPC, h264 720p, `hwdec=vaapi`.
   Com a interface nova, o app ficou em **PSS ~95 MB** e o mpv em **~149 MB**
   tocando 720p.
-- **Próximo:** assinar os eventos do mpv (fim e falhas) e expor os controles
-  na janela; depois, fila, histórico e inscrições por RSS.
+- **Próximo:** polir embed/controles (atalhos, loading/erro, redimensionamento,
+  toggle de SponsorBlock) e depois fila, histórico e inscrições por RSS.
 
 ## Linha do tempo
 
@@ -204,10 +211,35 @@
 - Commits: `17ac7f3` (API + fallback), `041c7a0` (interface e clique) e
   `d67b534` (miniaturas 640x480).
 
+### 2026-12-11 18:43 -04 — player na janela, vídeo embutido e SponsorBlock
+
+- `player.rs`: observador de eventos do mpv em segundo plano
+  (`iniciar_observador`), assinando `time-pos`, `duration`, `pause`, `volume`,
+  `idle-active`, `eof-reached`, `media-title` e eventos `file-loaded`/`idle`/
+  `end-file`. O observador reconecta sozinho, limita `time-pos` a 250 ms e
+  entrega `EventoPlayer::{Estado, Fim, Falha}` para a UI. Novo `ir_para()`
+  (seek absoluto) e testes de interpretação de eventos.
+- `interface.rs`: barra inferior de reprodução com título/canal, voltar 10 s,
+  pausar/continuar, avançar 10 s, tempo, seek, volume e parar. A barra reflete
+  o estado real do mpv; falhas e fim de vídeo aparecem no estado.
+- **Embed X11:** `embutido.rs` cria uma janela X11 filha dentro da janela GTK e
+  passa o XID ao mpv (`--wid`). `player::tocar_embutido()` inicia o mpv com
+  `--force-window=no --no-border --osc=no` para renderizar na área de vídeo da
+  própria interface. Se o embed não estiver disponível, a reprodução cai para o
+  `player::tocar()` externo (caminho antigo preservado).
+- **SponsorBlock:** `sponsorblock.rs` consulta `sponsor.ajay.app` por segmentos
+  (`sponsor`, `selfpromo`, `interaction`) e a GUI pula automaticamente o trecho
+  quando a posição entra nele. Falha de rede não bloqueia a reprodução.
+- Smoke test manual: interface abriu, clique em card tocou vídeo com posição
+  avançando no `status` e sem janela separada do mpv.
+- Validação: **32 testes**, `cargo fmt --check` e `cargo clippy --all-targets --
+  -D warnings` limpos.
+
 ## Próximos passos
 
-1. Assinar os eventos do mpv (fim, falhas, pausa) e refletir o estado na
-   janela, com controles de pausa, seek e volume.
+1. Polir a integração do player: atalhos de teclado (espaço/J/L/M), estado de
+   carregamento/erro mais claro, redimensionamento do embed e toggle/categorias
+   do SponsorBlock.
 2. Parte 5: biblioteca (fila, histórico, inscrições por RSS e preferências).
 3. Avaliar renovação automática de tendências e limpeza do cache de miniaturas.
 4. Manter a chave restrita à YouTube Data API v3 e acompanhar a cota diária.
@@ -273,9 +305,9 @@ cargo run -- diagnostico
   Se ela vazar, revogar e criar outra; nunca versionar.
 - O YouTube pode devolver **403 transitório** em URLs do googlevideo; tentar
   de novo costuma resolver. O log do mpv registra o caso.
-- Eventos de fim/falha do mpv ainda não são assinados; `status` e o log cobrem
-  o básico até a interface refletir esses eventos.
+- O embed do vídeo usa janela X11 filha (`--wid`) e tem fallback para janela
+  externa; falta validar redimensionamento/maximização em mais cenários.
+- SponsorBlock está sem toggle/categorias configuráveis na UI.
 - O Relm4 depende de GTK4/libadwaita instalados no sistema (runtime e dev).
 - GPU Ivy Bridge acelera só H.264; VP9/AV1 caem em software.
-- Embutir o vídeo com libmpv é opcional e fica para depois.
 - Inscrições por RSS e download explícito ainda não foram decididos em detalhe.

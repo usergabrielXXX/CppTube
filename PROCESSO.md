@@ -116,10 +116,15 @@ quando a API responde; o fallback para `yt-dlp` não usa a chave.
 4. **Interface GTK4/Relm4 + API oficial** (concluída): tendências reais,
    busca com fallback, chips de categoria, miniaturas em cache, datas
    relativas, selo de ao vivo, clique para tocar e atualização pelo menu.
-   Os controles do player continuam pela CLI; assinar eventos do mpv para
-   refletir fim/falhas na janela fica para a próxima etapa.
-5. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
-6. **Opcional**: embutir o vídeo com libmpv; legendas; SponsorBlock.
+   A janela já tem barra de controles e reflete eventos do mpv (posição,
+   pausa, fim e falha).
+5. **Player integrado** (base concluída): vídeo embutido na janela em X11 via
+   mpv `--wid` (com fallback para janela externa), controles na GUI e
+   SponsorBlock automático via API (categorias padrão). Falta polir UX,
+   redimensionamento e configuração.
+6. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
+7. **Opcional**: legendas, migração para libmpv/vaapi render API, mais
+   categorias/configuração do SponsorBlock.
 
 Cada fase termina com build limpo, teste manual e commit.
 

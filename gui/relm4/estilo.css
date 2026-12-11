@@ -346,6 +346,70 @@ button.menu:hover {
   color: #f1f1f1;
 }
 
+.area-video {
+  background-color: #000000;
+  border-radius: 12px;
+  min-height: 360px;
+  margin-bottom: 16px;
+}
+
+.barra-player {
+  background-color: #181818;
+  border-top: 1px solid #303030;
+  padding: 10px 16px;
+  min-height: 64px;
+}
+
+.barra-titulo {
+  color: #f1f1f1;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.barra-subtitulo {
+  color: #aaaaaa;
+  font-size: 12px;
+}
+
+.barra-tempo {
+  color: #dddddd;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+button.barra-pausa {
+  background-color: #f1f1f1;
+  color: #0f0f0f;
+}
+
+button.barra-pausa:hover {
+  background-color: #d9d9d9;
+}
+
+.barra-player scale {
+  min-height: 20px;
+}
+
+.barra-player scale trough {
+  background-color: #3a3a3a;
+  min-height: 4px;
+  border-radius: 2px;
+}
+
+.barra-player scale highlight {
+  background-color: #ff0033;
+  min-height: 4px;
+  border-radius: 2px;
+}
+
+.barra-player scale slider {
+  background-color: #f1f1f1;
+  min-width: 12px;
+  min-height: 12px;
+  margin: -4px;
+  border-radius: 8px;
+}
+
 scrollbar {
   background-color: transparent;
   min-width: 0;

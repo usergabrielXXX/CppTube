@@ -1,0 +1,146 @@
+use std::ffi::c_void;
+
+use relm4::gtk;
+use relm4::gtk::glib::object::ObjectType;
+use relm4::gtk::prelude::{NativeExt, WidgetExt};
+
+type Display = c_void;
+type GdkSurface = c_void;
+
+#[link(name = "X11")]
+extern "C" {
+    fn XOpenDisplay(name: *const i8) -> *mut Display;
+    fn XCloseDisplay(display: *mut Display) -> i32;
+    fn XCreateSimpleWindow(
+        display: *mut Display,
+        parent: u64,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        border_width: u32,
+        border: u64,
+        background: u64,
+    ) -> u64;
+    fn XDestroyWindow(display: *mut Display, window: u64) -> i32;
+    fn XMapWindow(display: *mut Display, window: u64) -> i32;
+    fn XUnmapWindow(display: *mut Display, window: u64) -> i32;
+    fn XMoveResizeWindow(
+        display: *mut Display,
+        window: u64,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    ) -> i32;
+    fn XFlush(display: *mut Display) -> i32;
+    fn XSync(display: *mut Display, discard: i32) -> i32;
+}
+
+#[link(name = "gtk-4")]
+extern "C" {
+    fn gdk_x11_surface_get_xid(surface: *mut GdkSurface) -> u64;
+}
+
+/// Janela X11 filha usada para embutir o mpv dentro da interface.
+pub struct JanelaVideo {
+    display: *mut Display,
+    janela: u64,
+}
+
+impl JanelaVideo {
+    pub fn criar(janela: &gtk::ApplicationWindow, area: &gtk::DrawingArea) -> Option<Self> {
+        unsafe {
+            let surface = janela.surface()?;
+            let xid = gdk_x11_surface_get_xid(surface.as_ptr() as *mut GdkSurface);
+            if xid == 0 {
+                return None;
+            }
+
+            let display = XOpenDisplay(std::ptr::null());
+            if display.is_null() {
+                return None;
+            }
+
+            let (x, y, largura, altura) = geometria(area, janela)?;
+            let janela_filha =
+                XCreateSimpleWindow(display, xid, x, y, largura.max(1), altura.max(1), 0, 0, 0);
+
+            if janela_filha == 0 {
+                XCloseDisplay(display);
+                return None;
+            }
+
+            XMapWindow(display, janela_filha);
+            XSync(display, 0);
+
+            Some(Self {
+                display,
+                janela: janela_filha,
+            })
+        }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.janela
+    }
+
+    pub fn ajustar(&self, janela: &gtk::ApplicationWindow, area: &gtk::DrawingArea) {
+        let Some((x, y, largura, altura)) = geometria(area, janela) else {
+            return;
+        };
+
+        unsafe {
+            XMoveResizeWindow(
+                self.display,
+                self.janela,
+                x,
+                y,
+                largura.max(1),
+                altura.max(1),
+            );
+            XFlush(self.display);
+        }
+    }
+
+    pub fn ocultar(&self) {
+        unsafe {
+            XUnmapWindow(self.display, self.janela);
+            XFlush(self.display);
+        }
+    }
+
+    pub fn mostrar(&self) {
+        unsafe {
+            XMapWindow(self.display, self.janela);
+            XFlush(self.display);
+        }
+    }
+}
+
+impl Drop for JanelaVideo {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.display.is_null() && self.janela != 0 {
+                XDestroyWindow(self.display, self.janela);
+                XFlush(self.display);
+            }
+            if !self.display.is_null() {
+                XCloseDisplay(self.display);
+            }
+        }
+    }
+}
+
+fn geometria(
+    area: &gtk::DrawingArea,
+    janela: &gtk::ApplicationWindow,
+) -> Option<(i32, i32, u32, u32)> {
+    let ponto = area.compute_point(janela, &gtk::graphene::Point::new(0.0, 0.0))?;
+    let escala = janela.scale_factor() as f64;
+    let x = (f64::from(ponto.x()) * escala).round() as i32;
+    let y = (f64::from(ponto.y()) * escala).round() as i32;
+    let largura = (f64::from(area.width()) * escala).round().max(1.0) as u32;
+    let altura = (f64::from(area.height()) * escala).round().max(1.0) as u32;
+    Some((x, y, largura, altura))
+}

@@ -5,6 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -19,6 +20,23 @@ const FORMATO_YTDLP: &str = "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720]";
 const ESPERA_SOCKET: Duration = Duration::from_secs(5);
 const INTERVALO_ESPERA: Duration = Duration::from_millis(100);
 const TEMPO_LIMITE_IPC: Duration = Duration::from_secs(10);
+
+/// Intervalo mínimo entre eventos de posição enviados à interface.
+const INTERVALO_TEMPO: Duration = Duration::from_millis(250);
+
+/// Tempo entre tentativas de reconectar o observador ao mpv.
+const INTERVALO_RECONEXAO: Duration = Duration::from_secs(1);
+
+/// Propriedades observadas no mpv e os identificadores usados nos eventos.
+const PROPRIEDADES_OBSERVADAS: [(&str, u64); 7] = [
+    ("time-pos", 1),
+    ("duration", 2),
+    ("pause", 3),
+    ("volume", 4),
+    ("idle-active", 5),
+    ("eof-reached", 6),
+    ("media-title", 7),
+];
 
 /// Devolve a primeira linha de `mpv --version`, que traz a versão do player.
 pub fn versao() -> Result<String, Erro> {
@@ -100,10 +118,70 @@ fn preparar_diretorio(caminho: &Path) -> Result<(), Erro> {
 /// contrário, inicia o mpv em segundo plano, sem terminal e com a saída em
 /// `caminho_log`.
 pub fn garantir_mpv() -> Result<(), Erro> {
+    garantir_mpv_com_wid(None)
+}
+
+/// Garante o mpv para reprodução embutida em uma janela X11 (wid).
+///
+/// Se já existir um mpv rodando, ele é reiniciado para usar o `wid` informado,
+/// porque um mpv já aberto não pode ser "reembutido".
+pub fn garantir_mpv_embutido(wid: u64) -> Result<(), Erro> {
+    let desejado = Some(wid);
+    if mpv_ativo() && wid_salvo() == desejado {
+        return Ok(());
+    }
+
+    if mpv_ativo() {
+        let _ = sair();
+        // Dá um tempo para o processo fechar e liberar o socket.
+        let limite = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < limite {
+            if !mpv_ativo() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    garantir_mpv_com_wid(desejado)
+}
+
+fn mpv_ativo() -> bool {
+    UnixStream::connect(caminho_socket()).is_ok()
+}
+
+fn caminho_wid() -> PathBuf {
+    caminho_socket().with_extension("wid")
+}
+
+fn wid_salvo() -> Option<u64> {
+    fs::read_to_string(caminho_wid())
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+}
+
+fn salvar_wid(wid: Option<u64>) {
+    let caminho = caminho_wid();
+    match wid {
+        Some(valor) => {
+            let _ = preparar_diretorio(&caminho);
+            let _ = fs::write(caminho, valor.to_string());
+        }
+        None => {
+            let _ = fs::remove_file(caminho);
+        }
+    }
+}
+
+fn garantir_mpv_com_wid(wid: Option<u64>) -> Result<(), Erro> {
     let socket = caminho_socket();
 
     if UnixStream::connect(&socket).is_ok() {
-        return Ok(());
+        // Já existe um mpv. Se o chamador pediu wid específico, o caller já tratou.
+        // Para o modo normal, reutiliza.
+        if wid.is_none() {
+            return Ok(());
+        }
     }
 
     // Socket órfão de uma instância que morreu: remove antes de recriar.
@@ -136,17 +214,31 @@ pub fn garantir_mpv() -> Result<(), Erro> {
         fonte,
     })?;
 
-    Command::new("mpv")
+    let mut comando_mpv = Command::new("mpv");
+    comando_mpv
         .arg("--no-config")
         .arg("--idle=yes")
-        .arg("--force-window=yes")
-        .arg("--geometry=960x540")
         .arg(format!("--input-ipc-server={}", socket.display()))
         .arg("--hwdec=vaapi")
         .arg("--vo=gpu")
         .arg(format!("--ytdl-format={FORMATO_YTDLP}"))
         .arg("--cache=yes")
         .arg("--cache-on-disk=no")
+        .arg("--keep-open=no");
+
+    if let Some(wid) = wid {
+        comando_mpv
+            .arg(format!("--wid={wid}"))
+            .arg("--force-window=no")
+            .arg("--no-border")
+            .arg("--osc=no");
+    } else {
+        comando_mpv
+            .arg("--force-window=yes")
+            .arg("--geometry=960x540");
+    }
+
+    comando_mpv
         .stdin(Stdio::null())
         .stdout(Stdio::from(saida))
         .stderr(Stdio::from(arquivo))
@@ -169,6 +261,7 @@ pub fn garantir_mpv() -> Result<(), Erro> {
     let limite = Instant::now() + ESPERA_SOCKET;
     while Instant::now() < limite {
         if UnixStream::connect(&socket).is_ok() {
+            salvar_wid(wid);
             return Ok(());
         }
         std::thread::sleep(INTERVALO_ESPERA);
@@ -187,6 +280,16 @@ pub fn garantir_mpv() -> Result<(), Erro> {
 pub fn tocar(url: &str) -> Result<(), Erro> {
     validar_url(url)?;
     garantir_mpv()?;
+
+    let mut conexao = Conexao::conectar()?;
+    conexao.comando(&[json!("loadfile"), json!(url), json!("replace")])?;
+    Ok(())
+}
+
+/// Carrega uma URL no mpv embutido em um XID da janela.
+pub fn tocar_embutido(url: &str, wid: u64) -> Result<(), Erro> {
+    validar_url(url)?;
+    garantir_mpv_embutido(wid)?;
 
     let mut conexao = Conexao::conectar()?;
     conexao.comando(&[json!("loadfile"), json!(url), json!("replace")])?;
@@ -236,6 +339,19 @@ pub fn mover(segundos: f64) -> Result<(), Erro> {
     Ok(())
 }
 
+/// Pula para uma posição absoluta, em segundos.
+pub fn ir_para(segundos: f64) -> Result<(), Erro> {
+    if !segundos.is_finite() {
+        return Err(Erro::ArgumentoInvalido(
+            "posição inválida para o seek".to_string(),
+        ));
+    }
+
+    let mut conexao = Conexao::conectar()?;
+    conexao.comando(&[json!("seek"), json!(segundos.max(0.0)), json!("absolute")])?;
+    Ok(())
+}
+
 /// Para o vídeo atual e deixa o mpv ocioso.
 pub fn parar() -> Result<(), Erro> {
     let mut conexao = Conexao::conectar()?;
@@ -253,10 +369,11 @@ pub fn sair() -> Result<(), Erro> {
 
     // O mpv costuma deixar o arquivo do socket para trás.
     let _ = fs::remove_file(caminho_socket());
+    let _ = fs::remove_file(caminho_wid());
     Ok(())
 }
 
-/// Estado resumido do player, usado pelo comando `status` e, no futuro, pela UI.
+/// Estado resumido do player, usado pelo comando `status` e pela interface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EstadoPlayer {
     pub ocioso: bool,
@@ -266,6 +383,31 @@ pub struct EstadoPlayer {
     pub duracao: Option<f64>,
     pub pausado: bool,
     pub volume: Option<f64>,
+}
+
+impl Default for EstadoPlayer {
+    fn default() -> Self {
+        Self {
+            ocioso: true,
+            fim: false,
+            titulo: None,
+            posicao: None,
+            duracao: None,
+            pausado: false,
+            volume: None,
+        }
+    }
+}
+
+/// Eventos que o observador do mpv envia para a interface.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EventoPlayer {
+    /// Uma ou mais propriedades mudaram; o estado é um retrato do player.
+    Estado(EstadoPlayer),
+    /// O vídeo atual chegou ao fim.
+    Fim,
+    /// A reprodução falhou, com o motivo informado pelo mpv.
+    Falha(String),
 }
 
 /// Consulta o estado atual do mpv.
@@ -300,6 +442,103 @@ pub fn estado() -> Result<EstadoPlayer, Erro> {
     })
 }
 
+/// Inicia, em segundo plano, um observador dos eventos do mpv.
+///
+/// A thread tenta se conectar ao socket IPC a cada segundo, então pode ser
+/// iniciada antes do mpv existir. Ao perder a conexão (fim do mpv), o estado
+/// volta ao inicial e a reconexão continua até o processo terminar.
+pub fn iniciar_observador<F>(callback: F)
+where
+    F: Fn(EventoPlayer) + Send + 'static,
+{
+    thread::spawn(move || {
+        let mut estado = EstadoPlayer::default();
+
+        loop {
+            let resultado = Conexao::conectar_observador().and_then(|mut conexao| {
+                conexao.observar(&PROPRIEDADES_OBSERVADAS)?;
+                conexao.acompanhar(&mut estado, &callback)
+            });
+
+            // Conexão perdida (mpv encerrado ou ainda ausente): zera o estado
+            // visível e tenta de novo depois de um intervalo.
+            let _ = resultado;
+
+            if estado != EstadoPlayer::default() {
+                estado = EstadoPlayer::default();
+                callback(EventoPlayer::Estado(estado.clone()));
+            }
+
+            thread::sleep(INTERVALO_RECONEXAO);
+        }
+    });
+}
+
+/// Atualiza o estado local com uma mensagem do mpv e devolve o evento
+/// correspondente, quando houver algo para a interface.
+fn interpretar_mensagem(mensagem: &Value, estado: &mut EstadoPlayer) -> Option<EventoPlayer> {
+    match mensagem.get("event").and_then(Value::as_str)? {
+        "property-change" => {
+            let nome = mensagem
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            atualizar_propriedade(estado, nome, mensagem.get("data"));
+            Some(EventoPlayer::Estado(estado.clone()))
+        }
+        "file-loaded" => {
+            estado.fim = false;
+            estado.ocioso = false;
+            Some(EventoPlayer::Estado(estado.clone()))
+        }
+        "idle" => {
+            estado.ocioso = true;
+            Some(EventoPlayer::Estado(estado.clone()))
+        }
+        "end-file" => match mensagem
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+        {
+            "eof" => {
+                estado.fim = true;
+                Some(EventoPlayer::Fim)
+            }
+            "error" => {
+                let motivo = mensagem
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .or_else(|| mensagem.get("file_error").and_then(Value::as_str))
+                    .unwrap_or("erro desconhecido no mpv");
+                Some(EventoPlayer::Falha(motivo.to_string()))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn atualizar_propriedade(estado: &mut EstadoPlayer, nome: &str, dado: Option<&Value>) {
+    match nome {
+        "time-pos" => estado.posicao = dado.and_then(Value::as_f64),
+        "duration" => estado.duracao = dado.and_then(Value::as_f64),
+        "pause" => {
+            estado.pausado = dado.and_then(Value::as_bool).unwrap_or(false);
+        }
+        "volume" => estado.volume = dado.and_then(Value::as_f64),
+        "idle-active" => {
+            estado.ocioso = dado.and_then(Value::as_bool).unwrap_or(true);
+        }
+        "eof-reached" => {
+            estado.fim = dado.and_then(Value::as_bool).unwrap_or(false);
+        }
+        "media-title" => {
+            estado.titulo = dado.and_then(Value::as_str).map(str::to_string);
+        }
+        _ => {}
+    }
+}
+
 fn validar_url(url: &str) -> Result<(), Erro> {
     if url.starts_with("https://") || url.starts_with("http://") {
         Ok(())
@@ -319,6 +558,16 @@ struct Conexao {
 
 impl Conexao {
     fn conectar() -> Result<Self, Erro> {
+        Self::conectar_com_limite(Some(TEMPO_LIMITE_IPC))
+    }
+
+    /// Conexão do observador: sem tempo limite de leitura, porque o mpv pode
+    /// ficar longos períodos sem emitir eventos enquanto um vídeo toca.
+    fn conectar_observador() -> Result<Self, Erro> {
+        Self::conectar_com_limite(None)
+    }
+
+    fn conectar_com_limite(limite: Option<Duration>) -> Result<Self, Erro> {
         let fluxo =
             UnixStream::connect(caminho_socket()).map_err(|fonte| Erro::PlayerIndisponivel {
                 motivo: format!(
@@ -327,7 +576,7 @@ impl Conexao {
             })?;
 
         fluxo
-            .set_read_timeout(Some(TEMPO_LIMITE_IPC))
+            .set_read_timeout(limite)
             .map_err(|fonte| Erro::PlayerIndisponivel {
                 motivo: format!("não foi possível configurar o socket IPC: {fonte}"),
             })?;
@@ -428,6 +677,48 @@ impl Conexao {
         }
     }
 
+    /// Assina as propriedades informadas; o mpv passa a emitir
+    /// `property-change` sempre que alguma delas muda.
+    fn observar(&mut self, propriedades: &[(&str, u64)]) -> Result<(), Erro> {
+        for (nome, id) in propriedades {
+            self.enviar_com_id(&[json!("observe_property"), json!(*id), json!(*nome)], None)?;
+        }
+
+        Ok(())
+    }
+
+    /// Lê eventos do mpv até a conexão fechar, repassando-os ao chamador.
+    ///
+    /// Mudanças de posição são limitadas a uma por `INTERVALO_TEMPO` para não
+    /// inundar a interface; as demais propriedades são enviadas na hora.
+    fn acompanhar<F>(&mut self, estado: &mut EstadoPlayer, callback: &F) -> Result<(), Erro>
+    where
+        F: Fn(EventoPlayer),
+    {
+        let mut ultimo_envio = Instant::now();
+
+        loop {
+            let Some(mensagem) = self.ler_mensagem()? else {
+                return Ok(());
+            };
+
+            let Some(evento) = interpretar_mensagem(&mensagem, estado) else {
+                continue;
+            };
+
+            let somente_tempo = mensagem.get("event").and_then(Value::as_str)
+                == Some("property-change")
+                && mensagem.get("name").and_then(Value::as_str) == Some("time-pos");
+
+            if somente_tempo && ultimo_envio.elapsed() < INTERVALO_TEMPO {
+                continue;
+            }
+
+            ultimo_envio = Instant::now();
+            callback(evento);
+        }
+    }
+
     /// Consulta uma propriedade; `None` quando o mpv não a tem no momento
     /// (por exemplo, `time-pos` com o player ocioso).
     fn consultar(&mut self, propriedade: &str) -> Result<Option<Value>, Erro> {
@@ -485,5 +776,68 @@ mod testes {
             descrever(&[json!("set_property"), json!("volume"), json!(50)]),
             "set_property volume 50"
         );
+    }
+
+    #[test]
+    fn interpreta_mudanca_de_propriedade() {
+        let mut estado = EstadoPlayer::default();
+        let mensagem = json!({
+            "event": "property-change",
+            "name": "time-pos",
+            "data": 42.5
+        });
+
+        let evento = interpretar_mensagem(&mensagem, &mut estado);
+
+        assert_eq!(estado.posicao, Some(42.5));
+        assert_eq!(evento, Some(EventoPlayer::Estado(estado.clone())));
+    }
+
+    #[test]
+    fn interpreta_media_title_nulo() {
+        let mut estado = EstadoPlayer {
+            titulo: Some("antigo".to_string()),
+            ..EstadoPlayer::default()
+        };
+        let mensagem = json!({
+            "event": "property-change",
+            "name": "media-title",
+            "data": null
+        });
+
+        interpretar_mensagem(&mensagem, &mut estado);
+
+        assert_eq!(estado.titulo, None);
+    }
+
+    #[test]
+    fn interpreta_fim_e_falha() {
+        let mut estado = EstadoPlayer::default();
+
+        let fim = json!({ "event": "end-file", "reason": "eof" });
+        assert_eq!(
+            interpretar_mensagem(&fim, &mut estado),
+            Some(EventoPlayer::Fim)
+        );
+        assert!(estado.fim);
+
+        let mut estado = EstadoPlayer::default();
+        let falha = json!({
+            "event": "end-file",
+            "reason": "error",
+            "error": "HTTP 403"
+        });
+        assert_eq!(
+            interpretar_mensagem(&falha, &mut estado),
+            Some(EventoPlayer::Falha("HTTP 403".to_string()))
+        );
+    }
+
+    #[test]
+    fn ignora_eventos_desconhecidos() {
+        let mut estado = EstadoPlayer::default();
+        let mensagem = json!({ "event": "algum-evento-novo", "data": 1 });
+
+        assert_eq!(interpretar_mensagem(&mensagem, &mut estado), None);
     }
 }

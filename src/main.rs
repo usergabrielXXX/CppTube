@@ -1,11 +1,13 @@
 mod comando;
 mod configuracao;
 mod diagnostico;
+mod embutido;
 mod erro;
 mod fonte;
 mod formato;
 mod interface;
 mod player;
+mod sponsorblock;
 mod video;
 mod youtube;
 mod ytdlp;

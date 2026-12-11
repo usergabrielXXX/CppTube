@@ -1,4 +1,7 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::thread;
+use std::time::Duration;
 
 use relm4::adw;
 use relm4::gtk;
@@ -6,8 +9,9 @@ use relm4::gtk::prelude::*;
 use relm4::prelude::*;
 
 use crate::erro::Erro;
+use crate::player::EventoPlayer;
 use crate::video::VideoResumo;
-use crate::{fonte, formato, player, youtube};
+use crate::{fonte, formato, player, sponsorblock, youtube};
 
 const ESTILO: &str = include_str!("../gui/relm4/estilo.css");
 const COLUNAS: usize = 3;
@@ -94,12 +98,46 @@ struct JanelaPrincipal {
     grade: gtk::Grid,
     rolagem: gtk::ScrolledWindow,
     estado: gtk::Label,
+    barra: BarraPlayer,
+    /// Canal do vídeo aberto, mostrado na barra do player.
+    canal_atual: Option<String>,
+    /// ID do vídeo atual, usado pelo SponsorBlock.
+    video_atual: Option<String>,
+    /// Segmentos SponsorBlock do vídeo atual.
+    segmentos: Vec<sponsorblock::Segmento>,
+    /// Posição do último salto automático, para evitar laço de seek.
+    ultimo_salto: Option<f64>,
+    /// Janela principal (necessária para calcular geometria do embed).
+    janela: gtk::ApplicationWindow,
+    /// Área onde o mpv é embutido (X11).
+    area_video: gtk::DrawingArea,
+    /// Revelador do vídeo embutido.
+    revelador_video: gtk::Revealer,
+    /// Janela X11 filha usada pelo mpv.
+    video_embutido: Option<crate::embutido::JanelaVideo>,
 }
 
 struct Widgets {
     grade: gtk::Grid,
     rolagem: gtk::ScrolledWindow,
     estado: gtk::Label,
+    area_video: gtk::DrawingArea,
+    revelador_video: gtk::Revealer,
+}
+
+/// Barra de reprodução na base da janela.
+struct BarraPlayer {
+    revelador: gtk::Revealer,
+    titulo: gtk::Label,
+    subtitulo: gtk::Label,
+    icone_pausa: gtk::Image,
+    escala: gtk::Scale,
+    tempo: gtk::Label,
+    volume: gtk::Scale,
+    icone_volume: gtk::Image,
+    /// Verdadeiro enquanto o usuário arrasta a barra de posição; nesse
+    /// intervalo os eventos do mpv não reposicionam o controle.
+    ajustando: Rc<Cell<bool>>,
 }
 
 #[derive(Debug)]
@@ -117,10 +155,23 @@ enum Mensagem {
     AbrirVideo {
         url: String,
         titulo: String,
+        canal: Option<String>,
     },
     Reproducao {
         titulo: String,
         resultado: Result<(), Erro>,
+    },
+    AlternarPausa,
+    Mover(f64),
+    IrPara(f64),
+    Volume(f64),
+    Parar,
+    Controle(Result<(), Erro>),
+    Parada(Result<(), Erro>),
+    Evento(EventoPlayer),
+    SponsorBlock {
+        video_id: String,
+        segmentos: Vec<sponsorblock::Segmento>,
     },
 }
 
@@ -149,7 +200,7 @@ impl SimpleComponent for JanelaPrincipal {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
 
         root.add_css_class("janela");
-        let widgets = montar(&root, &sender);
+        let (widgets, barra) = montar(&root, &sender);
 
         let model = JanelaPrincipal {
             cabecalho: "Em alta no Brasil".to_string(),
@@ -157,7 +208,21 @@ impl SimpleComponent for JanelaPrincipal {
             grade: widgets.grade,
             rolagem: widgets.rolagem,
             estado: widgets.estado,
+            barra,
+            canal_atual: None,
+            video_atual: None,
+            segmentos: Vec::new(),
+            ultimo_salto: None,
+            janela: root.clone(),
+            area_video: widgets.area_video,
+            revelador_video: widgets.revelador_video,
+            video_embutido: None,
         };
+
+        let sender_eventos = sender.clone();
+        player::iniciar_observador(move |evento| {
+            sender_eventos.input(Mensagem::Evento(evento));
+        });
 
         sender.input(Mensagem::CarregarTendencias);
 
@@ -189,12 +254,33 @@ impl SimpleComponent for JanelaPrincipal {
                     Err(erro) => self.mostrar_erro("Não foi possível carregar", &erro),
                 }
             }
-            Mensagem::AbrirVideo { url, titulo } => {
+            Mensagem::AbrirVideo { url, titulo, canal } => {
+                self.preparar_barra(&titulo, canal.as_deref());
                 self.atualizar_estado(&format!("Abrindo no mpv: {titulo}"), false);
+                self.segmentos.clear();
+                self.ultimo_salto = None;
+                self.video_atual = sponsorblock::id_de_url(&url);
+
+                if let Some(id) = self.video_atual.clone() {
+                    let sender_sb = sender.clone();
+                    thread::spawn(move || {
+                        // Falha de rede não deve impedir a reprodução.
+                        let segmentos = sponsorblock::buscar_segmentos(&id).unwrap_or_default();
+                        sender_sb.input(Mensagem::SponsorBlock {
+                            video_id: id,
+                            segmentos,
+                        });
+                    });
+                }
+
+                let wid = self.preparar_video_embutido();
 
                 let sender = sender.clone();
                 thread::spawn(move || {
-                    let resultado = player::tocar(&url);
+                    let resultado = match wid {
+                        Some(wid) => player::tocar_embutido(&url, wid),
+                        None => player::tocar(&url),
+                    };
                     sender.input(Mensagem::Reproducao { titulo, resultado });
                 });
             }
@@ -202,6 +288,76 @@ impl SimpleComponent for JanelaPrincipal {
                 Ok(()) => self.atualizar_estado(&format!("Tocando no mpv: {titulo}"), false),
                 Err(erro) => self.mostrar_erro("Falha ao tocar", &erro),
             },
+            Mensagem::AlternarPausa => {
+                self.executar_controle(&sender, || player::alternar_pausa().map(|_| ()));
+            }
+            Mensagem::Mover(segundos) => {
+                self.executar_controle(&sender, move || player::mover(segundos));
+            }
+            Mensagem::IrPara(segundos) => {
+                self.barra.ajustando.set(false);
+                self.executar_controle(&sender, move || player::ir_para(segundos));
+            }
+            Mensagem::Volume(valor) => {
+                let valor = valor.clamp(0.0, 100.0).round() as u32;
+                self.executar_controle(&sender, move || player::definir_volume(valor));
+            }
+            Mensagem::Parar => {
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let resultado = player::parar();
+                    sender.input(Mensagem::Parada(resultado));
+                });
+            }
+            Mensagem::Controle(resultado) => {
+                if let Err(erro) = resultado {
+                    self.mostrar_erro("Falha no player", &erro);
+                }
+            }
+            Mensagem::Parada(resultado) => match resultado {
+                Ok(()) => {
+                    self.barra.ajustando.set(false);
+                    self.barra.revelador.set_reveal_child(false);
+                    self.revelador_video.set_reveal_child(false);
+                    if let Some(video) = &self.video_embutido {
+                        video.ocultar();
+                    }
+                    self.atualizar_estado("Reprodução parada.", false);
+                }
+                Err(erro) => self.mostrar_erro("Falha ao parar", &erro),
+            },
+            Mensagem::Evento(evento) => match evento {
+                EventoPlayer::Estado(estado) => {
+                    self.aplicar_estado(&estado);
+                    self.verificar_sponsorblock(&estado, &sender);
+                }
+                EventoPlayer::Fim => {
+                    self.barra
+                        .icone_pausa
+                        .set_icon_name(Some("media-playback-start-symbolic"));
+                    self.barra
+                        .subtitulo
+                        .set_text(&self.texto_subtitulo("fim do vídeo"));
+                }
+                EventoPlayer::Falha(motivo) => {
+                    self.mostrar_erro("Falha na reprodução", &Erro::PlayerIndisponivel { motivo });
+                }
+            },
+            Mensagem::SponsorBlock {
+                video_id,
+                segmentos,
+            } => {
+                if self.video_atual.as_deref() == Some(video_id.as_str()) {
+                    let total = segmentos.len();
+                    self.segmentos = segmentos;
+                    if total > 0 {
+                        self.atualizar_estado(
+                            &format!("SponsorBlock: {total} trecho(s) serão pulados neste vídeo."),
+                            false,
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -331,6 +487,182 @@ impl JanelaPrincipal {
         self.atualizar_estado(&format!("{prefixo}: {erro}"), true);
         eprintln!("{prefixo}: {erro}");
     }
+
+    /// Prepara a barra para um vídeo recém-escolhido, antes do mpv responder.
+    fn preparar_barra(&mut self, titulo: &str, canal: Option<&str>) {
+        self.canal_atual = canal.map(str::to_string);
+        self.barra.titulo.set_text(titulo);
+        self.barra.ajustando.set(false);
+        self.barra.escala.set_range(0.0, 1.0);
+        self.barra.escala.set_value(0.0);
+        self.barra.tempo.set_text("0:00 / --:--");
+        self.barra
+            .icone_pausa
+            .set_icon_name(Some("media-playback-pause-symbolic"));
+        self.barra
+            .subtitulo
+            .set_text(&self.texto_subtitulo("carregando…"));
+        self.barra.revelador.set_reveal_child(true);
+    }
+
+    /// Reflete na barra o retrato enviado pelo observador do mpv.
+    fn aplicar_estado(&mut self, estado: &player::EstadoPlayer) {
+        if let Some(video) = &self.video_embutido {
+            if self.revelador_video.reveals_child() {
+                video.ajustar(&self.janela, &self.area_video);
+            }
+        }
+
+        if let Some(titulo) = estado.titulo.as_deref().filter(|titulo| !titulo.is_empty()) {
+            if self.barra.titulo.text() != titulo {
+                self.barra.titulo.set_text(titulo);
+            }
+        }
+
+        let icone = if estado.pausado || estado.ocioso {
+            "media-playback-start-symbolic"
+        } else {
+            "media-playback-pause-symbolic"
+        };
+        self.barra.icone_pausa.set_icon_name(Some(icone));
+
+        let duracao = estado.duracao.unwrap_or(0.0);
+        if duracao > 0.0 && (self.barra.escala.adjustment().upper() - duracao).abs() > 0.5 {
+            self.barra.escala.set_range(0.0, duracao);
+        }
+
+        let posicao = estado.posicao.unwrap_or(0.0).max(0.0);
+
+        if !self.barra.ajustando.get() {
+            let limite = self.barra.escala.adjustment().upper().max(0.0);
+            self.barra.escala.set_value(posicao.min(limite));
+        }
+
+        let total = if duracao > 0.0 {
+            formato::duracao(Some(duracao as u64))
+        } else {
+            "--:--".to_string()
+        };
+        self.barra.tempo.set_text(&format!(
+            "{} / {total}",
+            formato::duracao(Some(posicao as u64))
+        ));
+
+        if let Some(volume) = estado.volume {
+            if (self.barra.volume.value() - volume).abs() > 0.5 {
+                self.barra.volume.set_value(volume);
+            }
+
+            let icone = if volume <= 0.0 {
+                "audio-volume-muted-symbolic"
+            } else if volume < 50.0 {
+                "audio-volume-medium-symbolic"
+            } else {
+                "audio-volume-high-symbolic"
+            };
+            self.barra.icone_volume.set_icon_name(Some(icone));
+        }
+
+        let situacao = if estado.fim {
+            "fim do vídeo"
+        } else if estado.ocioso {
+            "carregando…"
+        } else if estado.pausado {
+            "pausado"
+        } else {
+            "tocando"
+        };
+        self.barra
+            .subtitulo
+            .set_text(&self.texto_subtitulo(situacao));
+
+        // Não reabre a barra depois de `parar` (ocioso sem fim), mas mantém
+        // o resultado visível quando o vídeo chega ao fim.
+        if !estado.ocioso || estado.fim {
+            self.barra.revelador.set_reveal_child(true);
+        }
+    }
+
+    fn texto_subtitulo(&self, situacao: &str) -> String {
+        match self.canal_atual.as_deref() {
+            Some(canal) => format!("{canal} · {situacao}"),
+            None => format!("mpv · {situacao}"),
+        }
+    }
+
+    fn executar_controle<F>(&self, sender: &ComponentSender<Self>, acao: F)
+    where
+        F: FnOnce() -> Result<(), Erro> + Send + 'static,
+    {
+        let sender = sender.clone();
+        thread::spawn(move || {
+            let resultado = acao();
+            sender.input(Mensagem::Controle(resultado));
+        });
+    }
+
+    fn verificar_sponsorblock(
+        &mut self,
+        estado: &player::EstadoPlayer,
+        sender: &ComponentSender<Self>,
+    ) {
+        if self.segmentos.is_empty() {
+            return;
+        }
+
+        let Some(posicao) = estado.posicao else {
+            return;
+        };
+
+        if estado.pausado || estado.ocioso {
+            return;
+        }
+
+        let Some((destino, segmento)) = sponsorblock::salto_para(posicao, &self.segmentos) else {
+            return;
+        };
+
+        if self
+            .ultimo_salto
+            .is_some_and(|ultimo| (ultimo - destino).abs() < 1.0)
+        {
+            return;
+        }
+
+        self.ultimo_salto = Some(destino);
+        let categoria = segmento.categoria.clone();
+        self.atualizar_estado(
+            &format!("SponsorBlock: pulando trecho ({categoria})…"),
+            false,
+        );
+
+        self.executar_controle(sender, move || player::ir_para(destino));
+    }
+
+    fn preparar_video_embutido(&mut self) -> Option<u64> {
+        self.revelador_video.set_reveal_child(true);
+        self.area_video.set_visible(true);
+
+        // Garante medidas para o X11 child window.
+        if self.area_video.width() <= 1 || self.area_video.height() <= 1 {
+            self.area_video.set_size_request(-1, 360);
+        }
+
+        if self.video_embutido.is_none() {
+            self.video_embutido =
+                crate::embutido::JanelaVideo::criar(&self.janela, &self.area_video);
+        }
+
+        if let Some(video) = &self.video_embutido {
+            video.mostrar();
+            video.ajustar(&self.janela, &self.area_video);
+            Some(video.id())
+        } else {
+            // Sem embed (ex.: não-X11): mantém o comportamento antigo.
+            self.revelador_video.set_reveal_child(false);
+            None
+        }
+    }
 }
 
 /// Abre a janela principal do RustTube.
@@ -356,14 +688,19 @@ fn instalar_estilo() {
     }
 }
 
-fn montar(janela: &gtk::ApplicationWindow, sender: &ComponentSender<JanelaPrincipal>) -> Widgets {
+fn montar(
+    janela: &gtk::ApplicationWindow,
+    sender: &ComponentSender<JanelaPrincipal>,
+) -> (Widgets, BarraPlayer) {
     let raiz = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
     let topo = montar_topo(janela, sender);
     let (corpo, widgets) = montar_corpo(sender);
+    let barra = montar_barra(sender);
 
     raiz.append(&topo);
     raiz.append(&corpo);
+    raiz.append(&barra.revelador);
 
     janela.set_child(Some(&raiz));
 
@@ -379,7 +716,7 @@ fn montar(janela: &gtk::ApplicationWindow, sender: &ComponentSender<JanelaPrinci
     });
     janela.add_controller(tecla);
 
-    widgets
+    (widgets, barra)
 }
 
 fn montar_topo(
@@ -535,6 +872,9 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     conteudo.set_margin_top(20);
     conteudo.set_margin_bottom(24);
 
+    let (revelador_video, area_video) = montar_area_video();
+    conteudo.append(&revelador_video);
+
     let estado = gtk::Label::new(Some("Carregando…"));
     estado.add_css_class("estado");
     estado.set_xalign(0.0);
@@ -566,6 +906,8 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
             grade,
             rolagem,
             estado,
+            area_video,
+            revelador_video,
         },
     )
 }
@@ -662,6 +1004,155 @@ fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> gtk::ScrolledWindo
     rolagem.set_child(Some(&chips));
 
     rolagem
+}
+
+fn montar_area_video() -> (gtk::Revealer, gtk::DrawingArea) {
+    let revelador = gtk::Revealer::new();
+    revelador.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+    revelador.set_transition_duration(150);
+    revelador.set_reveal_child(false);
+
+    let area = gtk::DrawingArea::new();
+    area.add_css_class("area-video");
+    area.set_hexpand(true);
+    area.set_size_request(-1, 360);
+    area.set_vexpand(false);
+
+    revelador.set_child(Some(&area));
+    (revelador, area)
+}
+
+fn montar_barra(sender: &ComponentSender<JanelaPrincipal>) -> BarraPlayer {
+    let revelador = gtk::Revealer::new();
+    revelador.set_transition_type(gtk::RevealerTransitionType::SlideUp);
+    revelador.set_transition_duration(200);
+
+    let barra = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    barra.add_css_class("barra-player");
+
+    let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    textos.set_size_request(250, -1);
+    textos.set_valign(gtk::Align::Center);
+
+    let titulo = gtk::Label::new(None);
+    titulo.add_css_class("barra-titulo");
+    titulo.set_xalign(0.0);
+    titulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+    let subtitulo = gtk::Label::new(Some("mpv"));
+    subtitulo.add_css_class("barra-subtitulo");
+    subtitulo.set_xalign(0.0);
+    subtitulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+    textos.append(&titulo);
+    textos.append(&subtitulo);
+    barra.append(&textos);
+
+    let voltar = botao_icone("media-seek-backward-symbolic", 18);
+    voltar.set_tooltip_text(Some("Voltar 10 segundos"));
+    let sender_voltar = sender.clone();
+    voltar.connect_clicked(move |_| sender_voltar.input(Mensagem::Mover(-10.0)));
+
+    let pausa = botao_icone("media-playback-pause-symbolic", 22);
+    pausa.add_css_class("barra-pausa");
+    pausa.set_tooltip_text(Some("Pausar ou continuar"));
+    let sender_pausa = sender.clone();
+    pausa.connect_clicked(move |_| sender_pausa.input(Mensagem::AlternarPausa));
+    let icone_pausa = pausa
+        .child()
+        .and_downcast::<gtk::Image>()
+        .expect("o botão de pausa contém uma imagem");
+
+    let avancar = botao_icone("media-seek-forward-symbolic", 18);
+    avancar.set_tooltip_text(Some("Avançar 10 segundos"));
+    let sender_avancar = sender.clone();
+    avancar.connect_clicked(move |_| sender_avancar.input(Mensagem::Mover(10.0)));
+
+    barra.append(&voltar);
+    barra.append(&pausa);
+    barra.append(&avancar);
+
+    let tempo = gtk::Label::new(Some("0:00 / --:--"));
+    tempo.add_css_class("barra-tempo");
+    tempo.set_valign(gtk::Align::Center);
+    barra.append(&tempo);
+
+    let escala = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.1);
+    escala.add_css_class("progresso");
+    escala.set_draw_value(false);
+    escala.set_hexpand(true);
+    escala.set_valign(gtk::Align::Center);
+    escala.set_size_request(160, -1);
+
+    let ajustando = Rc::new(Cell::new(false));
+    let geracao_ajuste = Rc::new(Cell::new(0u64));
+
+    let ajustando_busca = ajustando.clone();
+    let geracao_busca = geracao_ajuste.clone();
+    let sender_busca = sender.clone();
+    escala.connect_change_value(move |_, _, valor| {
+        // Enquanto arrasta, os eventos do mpv não mexem no controle. O seek
+        // só é enviado quando o usuário para por um instante.
+        ajustando_busca.set(true);
+        let geracao = geracao_busca.get().wrapping_add(1);
+        geracao_busca.set(geracao);
+
+        let ajustando = ajustando_busca.clone();
+        let geracao_ajuste = geracao_busca.clone();
+        let sender = sender_busca.clone();
+        let valor = valor.max(0.0);
+
+        let _ = gtk::glib::timeout_add_local_once(Duration::from_millis(220), move || {
+            if geracao_ajuste.get() == geracao {
+                ajustando.set(false);
+                sender.input(Mensagem::IrPara(valor));
+            }
+        });
+
+        gtk::glib::Propagation::Proceed
+    });
+
+    barra.append(&escala);
+
+    let icone_volume = gtk::Image::from_icon_name("audio-volume-high-symbolic");
+    icone_volume.set_pixel_size(18);
+    icone_volume.set_valign(gtk::Align::Center);
+    barra.append(&icone_volume);
+
+    let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);
+    volume.add_css_class("volume");
+    volume.set_draw_value(false);
+    volume.set_size_request(90, -1);
+    volume.set_valign(gtk::Align::Center);
+    volume.set_value(100.0);
+
+    let sender_volume = sender.clone();
+    volume.connect_change_value(move |_, _, valor| {
+        sender_volume.input(Mensagem::Volume(valor));
+        gtk::glib::Propagation::Proceed
+    });
+
+    barra.append(&volume);
+
+    let parar = botao_icone("media-playback-stop-symbolic", 18);
+    parar.set_tooltip_text(Some("Parar a reprodução"));
+    let sender_parar = sender.clone();
+    parar.connect_clicked(move |_| sender_parar.input(Mensagem::Parar));
+    barra.append(&parar);
+
+    revelador.set_child(Some(&barra));
+
+    BarraPlayer {
+        revelador,
+        titulo,
+        subtitulo,
+        icone_pausa,
+        escala,
+        tempo,
+        volume,
+        icone_volume,
+        ajustando,
+    }
 }
 
 fn montar_cartao(
@@ -779,10 +1270,12 @@ fn montar_cartao(
     let sender_clique = sender.clone();
     let url = video.url.clone();
     let titulo_clique = video.titulo.clone();
+    let canal_clique = video.canal.clone();
     clique.connect_released(move |_, _, _, _| {
         sender_clique.input(Mensagem::AbrirVideo {
             url: url.clone(),
             titulo: titulo_clique.clone(),
+            canal: canal_clique.clone(),
         });
     });
     cartao.add_controller(clique);
