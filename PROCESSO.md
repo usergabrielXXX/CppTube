@@ -67,7 +67,7 @@ cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
 - `erro.rs`: tipo de erro do app, com mensagens em português.
 - `formato.rs`: formatação de duração e contagem de visualizações.
 - `ytdlp.rs`: busca via `ytsearch`, interpretação do JSON e `VideoResumo`.
-- `player.rs`: processo do mpv, socket IPC e comandos (Parte 3).
+- `player.rs`: processo do mpv, socket IPC, controles e estado.
 - `interface.rs`: janela GTK3, resultados, fila e atalhos (Parte 4).
 - `configuracao.rs`: preferências e caminhos XDG (Parte 4/5).
 
@@ -77,10 +77,12 @@ cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
 2. **Busca via yt-dlp** (concluída): `--flat-playlist -J`, parsing dos campos
    usados (id, título, canal, duração, visualizações, miniaturas) e comando
    `rusttube buscar <termo>` com 10 resultados.
-3. **Player mpv + IPC**: iniciar o mpv, carregar URL, play/pause/seek/volume,
-   detectar fim e falhas.
+3. **Player mpv + IPC** (concluída): inicia o mpv uma vez, carrega a URL,
+   pausa, retoma, seek, volume, status (fim/ocioso) e encerramento. O log do
+   player fica em `~/.cache/rusttube/mpv.log`.
 4. **Interface GTK3**: campo de busca, lista de resultados, miniaturas,
-   controles e atalhos.
+   controles e atalhos. Também assina os eventos do mpv para detectar fim e
+   falhas de reprodução em tempo real.
 5. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
 6. **Opcional**: embutir o vídeo com libmpv; legendas; SponsorBlock.
 

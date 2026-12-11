@@ -4,9 +4,9 @@ Player de YouTube leve para **Linux**, escrito em **Rust** com **GTK3**.
 A busca e os metadados vêm do **yt-dlp**; a reprodução fica com o **mpv**.
 Sem WebEngine, sem Electron e sem a API oficial do YouTube no MVP.
 
-> **Status:** Parte 2 concluída — estrutura, documentação, diagnóstico e busca
-> de vídeos via `yt-dlp`. A reprodução com `mpv` e a interface GTK3 entram nas
-> próximas partes.
+> **Status:** Parte 3 concluída — estrutura, diagnóstico, busca e reprodução
+> com `mpv` controlado por IPC (pausa, seek, volume, status e encerramento).
+> A interface GTK3 entra na próxima parte.
 
 ## Por que esta stack
 
@@ -43,6 +43,19 @@ cargo run -- diagnostico
 # busca de vídeos no YouTube (10 resultados, sem baixar mídia)
 cargo run -- buscar "big buck bunny"
 
+# tocar online (inicia o mpv e carrega a URL)
+cargo run -- tocar "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+
+# controles do player em execução
+cargo run -- status
+cargo run -- pausar
+cargo run -- continuar
+cargo run -- avancar 15
+cargo run -- voltar 5
+cargo run -- volume 40
+cargo run -- parar
+cargo run -- sair
+
 # ajuda
 cargo run -- --ajuda
 ```
@@ -61,6 +74,10 @@ cargo run -- --ajuda
 O `mpv` roda em processo separado no MVP. Isso mantém o app simples e permite
 medir o consumo real antes de cogitar embutir o vídeo com libmpv.
 
+O controle usa o socket IPC em `$XDG_RUNTIME_DIR/rusttube-mpv.sock` e a saída
+do player fica em `~/.cache/rusttube/mpv.log`, útil quando o YouTube muda algo
+e o `yt-dlp` falha.
+
 ## Estrutura
 
 ```
@@ -70,7 +87,7 @@ src/
   diagnostico.rs   verificação de yt-dlp, mpv e ambiente
   erro.rs          erros do aplicativo
   formato.rs       formatação de duração e visualizações
-  player.rs        integração com o mpv (cresce na Parte 3)
+  player.rs        mpv em processo separado, socket IPC e controles
   ytdlp.rs         busca via yt-dlp e interpretação do JSON
 ```
 

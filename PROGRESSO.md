@@ -4,10 +4,10 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 01:22 -04
+> **Última atualização:** 2026-12-11 01:39 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
-> **Último commit antes da Parte 2:** `214f20b`
+> **Último commit antes da Parte 3:** `aa2d152`
 
 ## Estado em uma olhada
 
@@ -18,11 +18,14 @@
 - **Parte 1 concluída:** renomeação, documentação, esqueleto Rust e diagnóstico.
 - **Parte 2 concluída:** `rusttube buscar <termo>` com 10 resultados, tipos em
   português e testes unitários do JSON.
+- **Parte 3 concluída:** mpv iniciado uma vez, socket IPC e comandos
+  `tocar`, `pausar`, `continuar`, `alternar-pausa`, `avancar`, `voltar`,
+  `volume`, `status`, `parar` e `sair`.
 - **Ambiente:** mpv 0.37.0; yt-dlp 2026.12.06 (binário oficial em
   `~/.local/bin`, com prioridade no PATH).
 - **Streaming validado:** mpv tocou YouTube via IPC, h264 720p, `hwdec=vaapi`,
-  PSS ~118 MB e ~26% de CPU em uma janela de 640x360.
-- **Próximo:** Parte 3 — `rusttube tocar <url>` com mpv + IPC.
+  PSS ~109 MB e ~17% de CPU em uma janela de 960x540.
+- **Próximo:** Parte 4 — interface GTK3 e assinatura de eventos do mpv.
 
 ## Linha do tempo
 
@@ -88,11 +91,37 @@
 - Teste real: `cargo run -- buscar "big buck bunny"` devolveu 10 vídeos com
   canal, duração, visualizações e URL.
 
+### 2026-12-11 01:39 -04 — Parte 3: player mpv com IPC
+
+- `player.rs` reescrito para controlar o mpv por socket Unix:
+  - inicia o mpv em segundo plano (`--idle=yes`, `--force-window=yes`,
+    `--hwdec=vaapi`, 720p H.264, `--cache-on-disk=no`) e espera o socket;
+  - reutiliza a instância já em execução;
+  - protocolo JSON com `request_id`, ignorando eventos e respostas alheias;
+  - socket em `$XDG_RUNTIME_DIR/rusttube-mpv.sock`;
+  - log em `~/.cache/rusttube/mpv.log`, truncado ao passar de 1 MB.
+- Comandos novos: `tocar`, `pausar`, `continuar`, `alternar-pausa`, `avancar`,
+  `voltar`, `volume`, `status`, `parar` e `sair` (este último limpa o socket).
+- `status` mostra título, posição/duração, estado e volume; quando o mpv está
+  ocioso, informa se chegou ao fim do vídeo.
+- Validação: 13 testes, `cargo clippy -- -D warnings`, `cargo fmt --check` e
+  build release, todos limpos.
+- Teste real completo (Big Buck Bunny):
+  - primeira imagem em ~7 s (tempo do yt-dlp resolver o stream);
+  - título, duração (10:34), pausa, retomada, avanço/retrocesso e volume OK;
+  - `hwdec-current: vaapi`, `video-format: h264`, 1280x720;
+  - PSS do mpv **~109 MB** e CPU **~17%** com a janela em 960x540;
+  - `parar` deixa o player ocioso; `sair` encerra o mpv e remove o socket.
+- Observação: um dos primeiros testes recebeu **HTTP 403** transitório do
+  googlevideo e ficou no log; a mesma URL tocou normalmente nas tentativas
+  seguintes. Por enquanto, falhas são diagnosticadas por `status` (ocioso/fim)
+  e pelo log; a UI da Parte 4 vai assinar os eventos do mpv.
+
 ## Próximos passos
 
-1. Parte 3: `rusttube tocar <url>` iniciando o mpv e controlando por IPC.
-2. Parte 4: interface GTK3 com campo de busca, lista, miniaturas e controles.
-3. Parte 5: biblioteca (fila, histórico, inscrições por RSS, configuração).
+1. Parte 4: interface GTK3 com campo de busca, lista, miniaturas, controles e
+   assinatura de eventos do mpv (fim e falhas em tempo real).
+2. Parte 5: biblioteca (fila, histórico, inscrições por RSS, configuração).
 
 ## Como retomar
 
@@ -100,6 +129,8 @@
 cd /home/gabriel/RustTube
 cargo test
 cargo run -- diagnostico
+cargo run -- tocar "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+cargo run -- status
 git log --oneline -5
 ```
 
@@ -111,6 +142,15 @@ WebEngine/Electron. Atualize este arquivo com data/hora antes de terminar.
 ```sh
 # busca no próprio RustTube (10 resultados)
 cargo run -- buscar "termo"
+
+# player controlado por IPC
+cargo run -- tocar URL
+cargo run -- status
+cargo run -- pausar
+cargo run -- avancar 15
+cargo run -- volume 40
+cargo run -- parar
+cargo run -- sair
 
 # busca rápida no yt-dlp (sem baixar)
 yt-dlp "ytsearch5:termo" --flat-playlist -J
@@ -126,6 +166,10 @@ cargo run -- diagnostico
 
 - Licença do projeto ainda não definida.
 - `yt-dlp` precisa ser atualizado e mantido; quebra quando o YouTube muda.
+- O YouTube pode devolver **403 transitório** em URLs do googlevideo; tentar
+  de novo costuma resolver. O log do mpv registra o caso.
+- Eventos de fim/falha do mpv ainda não são assinados; `status` e o log cobrem
+  o básico até a interface GTK3.
 - GPU Ivy Bridge acelera só H.264; VP9/AV1 caem em software.
 - Embutir o vídeo com libmpv é opcional e fica para depois.
 - Inscrições por RSS e download explícito ainda não foram decididos em detalhe.
