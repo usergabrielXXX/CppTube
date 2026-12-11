@@ -384,7 +384,10 @@ fn texto(valor: &Value, chave: &str) -> Option<String> {
 fn escolher_miniatura(snippet: &Value) -> Option<String> {
     let miniaturas = snippet.get("thumbnails")?;
 
-    for tamanho in ["maxres", "standard", "high", "medium", "default"] {
+    // `standard` (640x480) já sobra para os cartões de ~368 px e usa bem menos
+    // memória que `maxres` (1280x720). O `ContentFit::Cover` remove as faixas
+    // pretas das miniaturas 4:3.
+    for tamanho in ["standard", "high", "maxres", "medium", "default"] {
         if let Some(url) = miniaturas
             .get(tamanho)
             .and_then(|miniatura| miniatura.get("url"))
@@ -483,6 +486,8 @@ mod testes {
                     "liveBroadcastContent": "none",
                     "thumbnails": {
                         "medium": {"url": "https://i.ytimg.com/vi/TR_UpNvqrds/mqdefault.jpg"},
+                        "high": {"url": "https://i.ytimg.com/vi/TR_UpNvqrds/hqdefault.jpg"},
+                        "standard": {"url": "https://i.ytimg.com/vi/TR_UpNvqrds/sddefault.jpg"},
                         "maxres": {"url": "https://i.ytimg.com/vi/TR_UpNvqrds/maxresdefault.jpg"}
                     }
                 },
@@ -538,7 +543,7 @@ mod testes {
         assert!(!videos[0].ao_vivo);
         assert_eq!(
             videos[0].miniatura.as_deref(),
-            Some("https://i.ytimg.com/vi/TR_UpNvqrds/maxresdefault.jpg")
+            Some("https://i.ytimg.com/vi/TR_UpNvqrds/sddefault.jpg")
         );
         assert_eq!(videos[0].url, "https://www.youtube.com/watch?v=TR_UpNvqrds");
     }
