@@ -1,0 +1,101 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+/// Variável de ambiente que tem prioridade sobre o arquivo de configuração.
+pub const VARIAVEL_CHAVE: &str = "RUSTTUBE_YOUTUBE_API_KEY";
+
+/// Caminho do arquivo de configuração, seguindo o padrão XDG.
+///
+/// Fica fora do repositório de propósito: a chave da API não deve ser
+/// versionada. O arquivo é criado à mão e deve ter permissão `600`.
+pub fn caminho_configuracao() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|diretorio| !diretorio.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|diretorio| !diretorio.trim().is_empty())
+                .map(|diretorio| PathBuf::from(diretorio).join(".config"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+
+    base.join("rusttube").join("config.json")
+}
+
+/// Devolve a chave da API do YouTube, se estiver configurada.
+///
+/// A variável de ambiente vence o arquivo. Uma chave vazia é tratada como
+/// ausente, para não gerar requisições inúteis.
+pub fn chave_youtube() -> Option<String> {
+    if let Ok(chave) = std::env::var(VARIAVEL_CHAVE) {
+        if let Some(chave) = normalizar_chave(&chave) {
+            return Some(chave);
+        }
+    }
+
+    let texto = fs::read_to_string(caminho_configuracao()).ok()?;
+    interpretar_chave(&texto)
+}
+
+/// Indica se há chave configurada, sem revelá-la.
+pub fn tem_chave_youtube() -> bool {
+    chave_youtube().is_some()
+}
+
+/// Extrai `youtube_api_key` de um JSON de configuração.
+fn interpretar_chave(texto: &str) -> Option<String> {
+    let configuracao: Value = serde_json::from_str(texto).ok()?;
+    let chave = configuracao.get("youtube_api_key")?.as_str()?;
+    normalizar_chave(chave)
+}
+
+fn normalizar_chave(chave: &str) -> Option<String> {
+    let chave = chave.trim();
+    if chave.is_empty() {
+        None
+    } else {
+        Some(chave.to_string())
+    }
+}
+
+/// Verifica se o arquivo de configuração está legível só pelo dono.
+///
+/// Usado pelo diagnóstico; não impede o funcionamento, apenas avisa.
+#[cfg(unix)]
+pub fn permissao_restrita() -> Option<bool> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadados = fs::metadata(caminho_configuracao()).ok()?;
+    Some(metadados.permissions().mode() & 0o077 == 0)
+}
+
+#[cfg(not(unix))]
+pub fn permissao_restrita() -> Option<bool> {
+    None
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn le_chave_do_json() {
+        let texto = r#"{"youtube_api_key":"  chave-de-teste  "}"#;
+        assert_eq!(interpretar_chave(texto).as_deref(), Some("chave-de-teste"));
+    }
+
+    #[test]
+    fn ignora_chave_vazia() {
+        assert_eq!(interpretar_chave(r#"{"youtube_api_key":"   "}"#), None);
+        assert_eq!(interpretar_chave(r#"{"outra":"valor"}"#), None);
+    }
+
+    #[test]
+    fn ignora_json_invalido() {
+        assert_eq!(interpretar_chave("não é json"), None);
+    }
+}

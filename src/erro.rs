@@ -35,6 +35,12 @@ pub enum Erro {
         comando: String,
         motivo: String,
     },
+    ChaveApiAusente,
+    ApiYouTube {
+        codigo: u16,
+        motivo: String,
+        mensagem: String,
+    },
 }
 
 impl fmt::Display for Erro {
@@ -81,6 +87,20 @@ impl fmt::Display for Erro {
             Self::ComandoRejeitado { comando, motivo } => {
                 write!(f, "o mpv recusou o comando `{comando}`: {motivo}")
             }
+            Self::ChaveApiAusente => write!(
+                f,
+                "chave da API do YouTube não configurada (use {} ou {})",
+                crate::configuracao::VARIAVEL_CHAVE,
+                crate::configuracao::caminho_configuracao().display()
+            ),
+            Self::ApiYouTube {
+                codigo,
+                motivo,
+                mensagem,
+            } => write!(
+                f,
+                "a API do YouTube recusou a requisição (HTTP {codigo}, {motivo}): {mensagem}"
+            ),
         }
     }
 }

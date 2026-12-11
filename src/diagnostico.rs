@@ -1,5 +1,5 @@
 use crate::erro::Erro;
-use crate::{player, ytdlp};
+use crate::{comando, configuracao, player, youtube, ytdlp};
 
 /// Mostra as dependências externas e o ambiente usado pelo player.
 pub fn executar() -> Result<(), Erro> {
@@ -8,6 +8,7 @@ pub fn executar() -> Result<(), Erro> {
 
     imprimir_dependencia("yt-dlp", ytdlp::versao());
     imprimir_dependencia("mpv", player::versao());
+    imprimir_dependencia("curl", versao_curl());
 
     println!();
     imprimir_ambiente();
@@ -25,8 +26,37 @@ fn imprimir_dependencia(nome: &str, resultado: Result<String, Erro>) {
     }
 }
 
+fn versao_curl() -> Result<String, Erro> {
+    let saida = comando::capturar("curl", &["--version"])?;
+    Ok(saida
+        .lines()
+        .next()
+        .unwrap_or("versão desconhecida")
+        .trim()
+        .to_string())
+}
+
 fn imprimir_ambiente() {
     println!("socket do mpv: {}", player::caminho_socket().display());
     println!("log do mpv: {}", player::caminho_log().display());
-    println!("próxima parte: interface Relm4/GTK4 ligada à busca");
+    println!("miniaturas: {}", youtube::caminho_miniaturas().display());
+    println!(
+        "configuração: {}",
+        configuracao::caminho_configuracao().display()
+    );
+
+    if configuracao::tem_chave_youtube() {
+        println!("API do YouTube: configurada (chave oculta)");
+
+        if configuracao::permissao_restrita() == Some(false) {
+            println!(
+                "aviso: {} deveria ter permissão 600",
+                configuracao::caminho_configuracao().display()
+            );
+        }
+    } else {
+        println!("API do YouTube: não configurada (busca usará yt-dlp)");
+    }
+
+    println!("fallback de busca: yt-dlp (se a API falhar ou a cota acabar)");
 }

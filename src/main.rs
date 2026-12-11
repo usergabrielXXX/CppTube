@@ -1,12 +1,18 @@
 mod comando;
+mod configuracao;
 mod diagnostico;
 mod erro;
+mod fonte;
 mod formato;
 mod interface;
 mod player;
+mod video;
+mod youtube;
 mod ytdlp;
 
 use std::process::ExitCode;
+
+use crate::video::VideoResumo;
 
 fn main() -> ExitCode {
     match executar() {
@@ -37,6 +43,7 @@ fn executar() -> Result<(), erro::Erro> {
             let termo = argumentos.collect::<Vec<_>>().join(" ");
             executar_busca(&termo)
         }
+        Some("tendencias") | Some("alta") => executar_tendencias(argumentos.next()),
         Some("tocar") => {
             let url = argumentos.next().unwrap_or_default();
             executar_tocar(&url)
@@ -91,11 +98,36 @@ fn executar_busca(termo: &str) -> Result<(), erro::Erro> {
         return Err(erro::Erro::ArgumentoAusente("buscar <termo>".to_string()));
     }
 
-    let videos = ytdlp::buscar(termo, ytdlp::LIMITE_PADRAO)?;
+    let videos = fonte::buscar(termo, ytdlp::LIMITE_PADRAO)?;
+    imprimir_videos(&videos, termo);
 
+    Ok(())
+}
+
+fn executar_tendencias(valor: Option<String>) -> Result<(), erro::Erro> {
+    let limite = match valor {
+        None => 12,
+        Some(texto) => texto.parse::<usize>().map_err(|_| {
+            erro::Erro::ArgumentoInvalido(format!("limite inválido: {texto} (use 1 a 50)"))
+        })?,
+    };
+
+    if !(1..=50).contains(&limite) {
+        return Err(erro::Erro::ArgumentoInvalido(format!(
+            "limite fora da faixa: {limite} (use 1 a 50)"
+        )));
+    }
+
+    let videos = fonte::tendencias(limite)?;
+    imprimir_videos(&videos, "Em alta no Brasil");
+
+    Ok(())
+}
+
+fn imprimir_videos(videos: &[VideoResumo], origem: &str) {
     if videos.is_empty() {
-        println!("nenhum resultado para: {termo}");
-        return Ok(());
+        println!("nenhum resultado para: {origem}");
+        return;
     }
 
     let quantidade = if videos.len() == 1 {
@@ -104,23 +136,34 @@ fn executar_busca(termo: &str) -> Result<(), erro::Erro> {
         format!("{} resultados", videos.len())
     };
 
-    println!("{quantidade} para \"{termo}\":");
+    println!("{quantidade} para \"{origem}\":");
     println!();
 
     for (indice, video) in videos.iter().enumerate() {
         let canal = video.canal.as_deref().unwrap_or("canal desconhecido");
+        let duracao = if video.ao_vivo {
+            "AO VIVO".to_string()
+        } else {
+            formato::duracao(video.duracao_segundos)
+        };
 
         println!("{}. {}", indice + 1, video.titulo);
         println!(
-            "   {canal} · {} · {}",
-            formato::duracao(video.duracao_segundos),
+            "   {canal} · {duracao} · {}",
             formato::visualizacoes(video.visualizacoes)
         );
+
+        if let Some(publicado) = video
+            .publicado_em
+            .as_deref()
+            .and_then(formato::tempo_relativo)
+        {
+            println!("   publicado {publicado}");
+        }
+
         println!("   {}", video.url);
         println!();
     }
-
-    Ok(())
 }
 
 fn executar_tocar(url: &str) -> Result<(), erro::Erro> {
@@ -238,7 +281,8 @@ Uso:
   rusttube <comando>
 
 Busca:
-  buscar <termo>        busca vídeos via yt-dlp (10 resultados)
+  buscar <termo>        busca vídeos (API do YouTube, com fallback para yt-dlp)
+  tendencias [n]        lista os vídeos em alta no Brasil (1 a 50, padrão 12)
 
 Reprodução:
   tocar <url>           toca a URL no mpv (inicia o player se preciso)
@@ -253,8 +297,8 @@ Reprodução:
   sair                  encerra o mpv
 
 Sistema:
-  interface             abre a janela gráfica (protótipo Relm4/GTK4)
-  diagnostico           mostra yt-dlp, mpv, socket e log
+  interface             abre a janela gráfica (Relm4/GTK4)
+  diagnostico           mostra yt-dlp, mpv, API do YouTube e ambiente
   ajuda                 mostra esta ajuda
   versao                mostra a versão"
     );

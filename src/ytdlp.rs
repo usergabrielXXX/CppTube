@@ -1,21 +1,10 @@
 use serde_json::Value;
 
+use crate::video::VideoResumo;
 use crate::{comando, erro::Erro};
 
 /// Quantidade padrão de resultados devolvidos por busca.
 pub const LIMITE_PADRAO: usize = 10;
-
-/// Dados de um vídeo que bastam para listar resultados e tocar depois.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoResumo {
-    pub id: String,
-    pub titulo: String,
-    pub canal: Option<String>,
-    pub duracao_segundos: Option<u64>,
-    pub visualizacoes: Option<u64>,
-    pub url: String,
-    pub miniatura: Option<String>,
-}
 
 /// Devolve a versão do yt-dlp instalado.
 pub fn versao() -> Result<String, Erro> {
@@ -95,12 +84,15 @@ fn interpretar_entrada(entrada: &Value) -> Option<VideoResumo> {
         id,
         titulo,
         canal: texto(entrada, "channel").or_else(|| texto(entrada, "uploader")),
+        canal_id: texto(entrada, "channel_id"),
         duracao_segundos: entrada
             .get("duration")
             .and_then(Value::as_f64)
             .filter(|duracao| duracao.is_finite() && *duracao >= 0.0)
             .map(|duracao| duracao.round() as u64),
         visualizacoes: entrada.get("view_count").and_then(Value::as_u64),
+        publicado_em: None,
+        ao_vivo: entrada.get("live_status").and_then(Value::as_str) == Some("is_live"),
         url,
         miniatura: escolher_miniatura(entrada),
     })

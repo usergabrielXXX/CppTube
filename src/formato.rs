@@ -1,3 +1,5 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 /// Formata a duração em segundos como `m:ss` ou `h:mm:ss`.
 pub fn duracao(segundos: Option<u64>) -> String {
     match segundos {
@@ -36,6 +38,132 @@ fn agrupar_milhares(valor: u64) -> String {
     blocos.join(".")
 }
 
+/// Versão curta usada nos cartões: `628 mil visualizações`, `1,2 mi de
+/// visualizações`.
+pub fn visualizacoes_compactas(total: Option<u64>) -> String {
+    match total {
+        None => "visualizações desconhecidas".to_string(),
+        Some(0) => "nenhuma visualização".to_string(),
+        Some(1) => "1 visualização".to_string(),
+        Some(valor) if valor < 1_000 => format!("{valor} visualizações"),
+        Some(valor) if valor < 999_500 => {
+            format!("{} mil visualizações", compacto(valor, 1_000))
+        }
+        Some(valor) => format!("{} mi de visualizações", compacto(valor, 1_000_000)),
+    }
+}
+
+fn compacto(valor: u64, divisor: u64) -> String {
+    let numero = valor as f64 / divisor as f64;
+
+    if numero >= 10.0 {
+        format!("{numero:.0}")
+    } else {
+        format!("{numero:.1}")
+            .trim_end_matches(".0")
+            .replace('.', ",")
+    }
+}
+
+/// Converte uma data RFC 3339 do YouTube em texto relativo (`há 5 h`).
+pub fn tempo_relativo(data: &str) -> Option<String> {
+    let agora = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    tempo_relativo_em(data, agora)
+}
+
+fn tempo_relativo_em(data: &str, agora: i64) -> Option<String> {
+    let instante = segundos_rfc3339(data)?;
+    let diferenca = agora - instante;
+
+    if diferenca < 60 {
+        return Some("agora".to_string());
+    }
+
+    if diferenca < 3_600 {
+        return Some(format!("há {} min", diferenca / 60));
+    }
+
+    if diferenca < 86_400 {
+        return Some(format!("há {} h", diferenca / 3_600));
+    }
+
+    let dias = diferenca / 86_400;
+
+    if dias < 30 {
+        return Some(if dias == 1 {
+            "há 1 dia".to_string()
+        } else {
+            format!("há {dias} dias")
+        });
+    }
+
+    let meses = dias / 30;
+
+    if meses < 12 {
+        return Some(if meses == 1 {
+            "há 1 mês".to_string()
+        } else {
+            format!("há {meses} meses")
+        });
+    }
+
+    let anos = dias / 365;
+
+    Some(if anos <= 1 {
+        "há 1 ano".to_string()
+    } else {
+        format!("há {anos} anos")
+    })
+}
+
+/// Converte `AAA-MM-DDTHH:MM:SSZ` em segundos desde a época Unix.
+///
+/// A API do YouTube sempre devolve UTC com `Z`, então o fuso é ignorado.
+fn segundos_rfc3339(texto: &str) -> Option<i64> {
+    let bytes = texto.as_bytes();
+
+    if bytes.len() < 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+
+    let ano: i64 = texto.get(0..4)?.parse().ok()?;
+    let mes: i64 = texto.get(5..7)?.parse().ok()?;
+    let dia: i64 = texto.get(8..10)?.parse().ok()?;
+    let hora: i64 = texto.get(11..13)?.parse().ok()?;
+    let minuto: i64 = texto.get(14..16)?.parse().ok()?;
+    let segundo: i64 = texto.get(17..19)?.parse().ok()?;
+
+    if !(1..=12).contains(&mes)
+        || !(1..=31).contains(&dia)
+        || hora > 23
+        || minuto > 59
+        || segundo > 60
+    {
+        return None;
+    }
+
+    let dias = dias_desde_epoca(ano, mes, dia);
+    Some(dias * 86_400 + hora * 3_600 + minuto * 60 + segundo)
+}
+
+/// Algoritmo de Howard Hinnant para contar dias desde 1970-01-01.
+fn dias_desde_epoca(ano: i64, mes: i64, dia: i64) -> i64 {
+    let ano = if mes <= 2 { ano - 1 } else { ano };
+    let era = if ano >= 0 { ano } else { ano - 399 } / 400;
+    let ano_era = ano - era * 400;
+    let mes_ajustado = (mes + 9) % 12;
+    let dia_do_ano = (153 * mes_ajustado + 2) / 5 + dia - 1;
+    let dia_era = ano_era * 365 + ano_era / 4 - ano_era / 100 + dia_do_ano;
+
+    era * 146_097 + dia_era - 719_468
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -64,5 +192,66 @@ mod testes {
         assert_eq!(visualizacoes(Some(1000)), "1.000 visualizações");
         assert_eq!(visualizacoes(Some(23_674_965)), "23.674.965 visualizações");
         assert_eq!(visualizacoes(None), "visualizações desconhecidas");
+    }
+
+    #[test]
+    fn formata_visualizacoes_compactas() {
+        assert_eq!(visualizacoes_compactas(Some(0)), "nenhuma visualização");
+        assert_eq!(visualizacoes_compactas(Some(1)), "1 visualização");
+        assert_eq!(visualizacoes_compactas(Some(999)), "999 visualizações");
+        assert_eq!(
+            visualizacoes_compactas(Some(1_200)),
+            "1,2 mil visualizações"
+        );
+        assert_eq!(
+            visualizacoes_compactas(Some(628_000)),
+            "628 mil visualizações"
+        );
+        assert_eq!(
+            visualizacoes_compactas(Some(1_234_567)),
+            "1,2 mi de visualizações"
+        );
+        assert_eq!(
+            visualizacoes_compactas(Some(23_674_965)),
+            "24 mi de visualizações"
+        );
+    }
+
+    #[test]
+    fn converte_data_para_epoca() {
+        assert_eq!(segundos_rfc3339("1970-01-01T00:00:00Z"), Some(0));
+        assert!(segundos_rfc3339("2026-12-10T18:19:00Z").unwrap() > 0);
+        assert_eq!(segundos_rfc3339("data inválida"), None);
+        assert_eq!(segundos_rfc3339("2026-13-40T99:00:00Z"), None);
+    }
+
+    #[test]
+    fn formata_tempo_relativo() {
+        let agora = segundos_rfc3339("2026-12-11T03:00:00Z").unwrap();
+
+        assert_eq!(
+            tempo_relativo_em("2026-12-11T02:30:00Z", agora).as_deref(),
+            Some("há 30 min")
+        );
+        assert_eq!(
+            tempo_relativo_em("2026-12-10T22:00:00Z", agora).as_deref(),
+            Some("há 5 h")
+        );
+        assert_eq!(
+            tempo_relativo_em("2026-12-09T03:00:00Z", agora).as_deref(),
+            Some("há 2 dias")
+        );
+        assert_eq!(
+            tempo_relativo_em("2026-11-01T03:00:00Z", agora).as_deref(),
+            Some("há 1 mês")
+        );
+        assert_eq!(
+            tempo_relativo_em("2024-12-11T03:00:00Z", agora).as_deref(),
+            Some("há 2 anos")
+        );
+        assert_eq!(
+            tempo_relativo_em("2026-12-11T03:00:30Z", agora).as_deref(),
+            Some("agora")
+        );
     }
 }
