@@ -19,8 +19,20 @@ pub enum Erro {
         saida_erro: String,
     },
     ArgumentoAusente(String),
+    ArgumentoInvalido(String),
     RespostaInvalida {
         programa: String,
+        motivo: String,
+    },
+    Ambiente {
+        descricao: String,
+        fonte: io::Error,
+    },
+    PlayerIndisponivel {
+        motivo: String,
+    },
+    ComandoRejeitado {
+        comando: String,
         motivo: String,
     },
 }
@@ -54,8 +66,20 @@ impl fmt::Display for Erro {
             Self::ArgumentoAusente(argumento) => {
                 write!(f, "falta o argumento: {argumento}")
             }
+            Self::ArgumentoInvalido(motivo) => {
+                write!(f, "argumento inválido: {motivo}")
+            }
             Self::RespostaInvalida { programa, motivo } => {
                 write!(f, "{programa} devolveu uma resposta inesperada: {motivo}")
+            }
+            Self::Ambiente { descricao, fonte } => {
+                write!(f, "falha ao preparar {descricao}: {fonte}")
+            }
+            Self::PlayerIndisponivel { motivo } => {
+                write!(f, "mpv indisponível: {motivo}")
+            }
+            Self::ComandoRejeitado { comando, motivo } => {
+                write!(f, "o mpv recusou o comando `{comando}`: {motivo}")
             }
         }
     }
@@ -67,6 +91,7 @@ impl std::error::Error for Erro {
             Self::ProgramaNaoEncontrado { fonte, .. } | Self::FalhaAoExecutar { fonte, .. } => {
                 Some(fonte)
             }
+            Self::Ambiente { fonte, .. } => Some(fonte),
             _ => None,
         }
     }

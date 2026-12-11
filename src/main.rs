@@ -35,6 +35,49 @@ fn executar() -> Result<(), erro::Erro> {
             let termo = argumentos.collect::<Vec<_>>().join(" ");
             executar_busca(&termo)
         }
+        Some("tocar") => {
+            let url = argumentos.next().unwrap_or_default();
+            executar_tocar(&url)
+        }
+        Some("pausar") => {
+            player::definir_pausa(true)?;
+            println!("pausado");
+            Ok(())
+        }
+        Some("continuar") => {
+            player::definir_pausa(false)?;
+            println!("tocando");
+            Ok(())
+        }
+        Some("alternar-pausa") | Some("alternar") => {
+            let pausado = player::alternar_pausa()?;
+            println!("{}", if pausado { "pausado" } else { "tocando" });
+            Ok(())
+        }
+        Some("avancar") => {
+            let segundos = segundos_do_argumento(argumentos.next())?;
+            player::mover(segundos)?;
+            println!("avançando {segundos} s");
+            Ok(())
+        }
+        Some("voltar") => {
+            let segundos = segundos_do_argumento(argumentos.next())?;
+            player::mover(-segundos)?;
+            println!("voltando {segundos} s");
+            Ok(())
+        }
+        Some("volume") => executar_volume(argumentos.next()),
+        Some("status") => executar_status(),
+        Some("parar") => {
+            player::parar()?;
+            println!("vídeo parado; o mpv segue aberto");
+            Ok(())
+        }
+        Some("sair") => {
+            player::sair()?;
+            println!("mpv encerrado");
+            Ok(())
+        }
         Some(desconhecido) => Err(erro::Erro::ComandoDesconhecido(desconhecido.to_string())),
     }
 }
@@ -78,6 +121,112 @@ fn executar_busca(termo: &str) -> Result<(), erro::Erro> {
     Ok(())
 }
 
+fn executar_tocar(url: &str) -> Result<(), erro::Erro> {
+    let url = url.trim();
+
+    if url.is_empty() {
+        return Err(erro::Erro::ArgumentoAusente("tocar <url>".to_string()));
+    }
+
+    player::tocar(url)?;
+    println!("tocando: {url}");
+    println!(
+        "controles: pausar | continuar | avancar [s] | voltar [s] | volume [0-100] | status | parar | sair"
+    );
+
+    Ok(())
+}
+
+fn executar_volume(valor: Option<String>) -> Result<(), erro::Erro> {
+    match valor {
+        None => {
+            println!("volume atual: {:.0}", player::consultar_volume()?);
+            Ok(())
+        }
+        Some(texto) => {
+            let volume: u32 = texto.parse().map_err(|_| {
+                erro::Erro::ArgumentoInvalido(format!("volume inválido: {texto} (use 0 a 100)"))
+            })?;
+
+            if volume > 100 {
+                return Err(erro::Erro::ArgumentoInvalido(format!(
+                    "volume fora da faixa: {volume} (use 0 a 100)"
+                )));
+            }
+
+            player::definir_volume(volume)?;
+            println!("volume: {volume}");
+            Ok(())
+        }
+    }
+}
+
+fn executar_status() -> Result<(), erro::Erro> {
+    let estado = player::estado()?;
+
+    if estado.ocioso {
+        if estado.fim {
+            println!("mpv ocioso — fim do vídeo");
+        } else {
+            println!("mpv ocioso (nenhum vídeo carregado)");
+        }
+        return Ok(());
+    }
+
+    println!(
+        "título: {}",
+        estado.titulo.as_deref().unwrap_or("desconhecido")
+    );
+    println!(
+        "posição: {}",
+        posicao_formatada(estado.posicao, estado.duracao)
+    );
+    println!(
+        "estado: {}",
+        if estado.pausado { "pausado" } else { "tocando" }
+    );
+
+    if let Some(volume) = estado.volume {
+        println!("volume: {volume:.0}");
+    }
+
+    Ok(())
+}
+
+fn posicao_formatada(posicao: Option<f64>, duracao: Option<f64>) -> String {
+    let Some(posicao) = posicao else {
+        return "desconhecida".to_string();
+    };
+
+    let atual = formato::duracao(Some(posicao.max(0.0) as u64));
+
+    match duracao {
+        Some(duracao) => format!(
+            "{atual} / {}",
+            formato::duracao(Some(duracao.max(0.0) as u64))
+        ),
+        None => atual,
+    }
+}
+
+fn segundos_do_argumento(valor: Option<String>) -> Result<f64, erro::Erro> {
+    let Some(texto) = valor else {
+        return Ok(10.0);
+    };
+
+    let segundos: f64 = texto
+        .parse()
+        .map_err(|_| erro::Erro::ArgumentoInvalido(format!("segundos inválidos: {texto}")))?;
+
+    if !segundos.is_finite() || segundos <= 0.0 {
+        return Err(erro::Erro::ArgumentoInvalido(format!(
+            "segundos devem ser positivos: {texto}"
+        )));
+    }
+
+    Ok(segundos)
+}
+
 fn imprimir_ajuda() {
     println!(
         "\
@@ -86,13 +235,24 @@ RustTube — player de YouTube leve
 Uso:
   rusttube <comando>
 
-Comandos:
-  buscar <termo>   busca vídeos via yt-dlp
-  diagnostico      mostra yt-dlp, mpv e o caminho do socket IPC
-  ajuda            mostra esta ajuda
-  versao           mostra a versão
+Busca:
+  buscar <termo>        busca vídeos via yt-dlp (10 resultados)
 
-Planejados:
-  tocar <url>      abre um vídeo no mpv"
+Reprodução:
+  tocar <url>           toca a URL no mpv (inicia o player se preciso)
+  pausar                pausa o vídeo atual
+  continuar             retoma o vídeo atual
+  alternar-pausa        alterna entre pausado e tocando
+  avancar [segundos]    avança (padrão: 10 s)
+  voltar [segundos]     volta (padrão: 10 s)
+  volume [0-100]        define o volume; sem valor, mostra o atual
+  status                mostra título, posição, estado e volume
+  parar                 para o vídeo e deixa o mpv ocioso
+  sair                  encerra o mpv
+
+Sistema:
+  diagnostico           mostra yt-dlp, mpv, socket e log
+  ajuda                 mostra esta ajuda
+  versao                mostra a versão"
     );
 }

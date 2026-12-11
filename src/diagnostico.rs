@@ -26,12 +26,7 @@ fn imprimir_dependencia(nome: &str, resultado: Result<String, Erro>) {
 }
 
 fn imprimir_ambiente() {
-    match std::env::var("XDG_RUNTIME_DIR") {
-        Ok(diretorio) if !diretorio.is_empty() => {
-            println!("socket do mpv: {diretorio}/rusttube-mpv.sock");
-        }
-        _ => println!("socket do mpv: /tmp/rusttube-<uid>/mpv.sock (XDG_RUNTIME_DIR ausente)"),
-    }
-
-    println!("próxima parte: busca via yt-dlp e reprodução com mpv");
+    println!("socket do mpv: {}", player::caminho_socket().display());
+    println!("log do mpv: {}", player::caminho_log().display());
+    println!("próxima parte: interface GTK3");
 }
