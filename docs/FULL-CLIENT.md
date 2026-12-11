@@ -1,4 +1,22 @@
-# CppTube
+# Plano estacionado — cliente completo (C++/Qt)
+
+> **Este documento não é o escopo atual.** Ele registra o plano original do
+> projeto, quando se chamava CppTube: cliente completo com Qt WebEngine,
+> YouTube Data API v3 e OAuth. O RustTube atual prioriza leveza com yt-dlp +
+> mpv, sem WebEngine e sem API oficial. Este plano fica aqui como referência
+> para uma possível versão futura "completa".
+
+## Resumo do README original
+
+- C++ (padrão da linguagem a definir na época)
+- Qt 6 (Widgets ou QML/Quick)
+- CMake como sistema de build
+- Testes: Qt Test ou Catch2
+- Escopo: navegação/busca, reprodução, inscrições, playlists, histórico,
+  cache local de metadados
+- Plataformas: Linux e Windows
+
+# CppTube (plano original)
 
 Projeto pessoal: um app nativo em C++ para Windows e Linux com a mesma interface do YouTube (barra lateral, chips de categoria, grid de vídeos em tema escuro), login com a conta Google, comentários, curtidas, inscrições e o restante das funções que a API oficial permite.
 
