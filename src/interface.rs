@@ -794,28 +794,10 @@ impl JanelaPrincipal {
     }
 
     fn preparar_video_embutido(&mut self) -> Option<u64> {
-        self.revelador_video.set_reveal_child(true);
-        self.area_video.set_visible(true);
-
-        // Garante medidas para o X11 child window.
-        if self.area_video.width() <= 1 || self.area_video.height() <= 1 {
-            self.area_video.set_size_request(-1, 360);
-        }
-
-        if self.video_embutido.is_none() {
-            self.video_embutido =
-                crate::embutido::JanelaVideo::criar(&self.janela, &self.area_video);
-        }
-
-        if let Some(video) = &self.video_embutido {
-            video.mostrar();
-            video.ajustar(&self.janela, &self.area_video);
-            Some(video.id())
-        } else {
-            // Sem embed (ex.: não-X11): mantém o comportamento antigo.
-            self.revelador_video.set_reveal_child(false);
-            None
-        }
+        // Desativado por padrão: a janela X11 filha pode aparecer como "buraco"
+        // sobre o compositor GTK4. Mantém o player externo (estável).
+        self.revelador_video.set_reveal_child(false);
+        None
     }
 }
 
