@@ -1,0 +1,13 @@
+[package]
+name = "rusttube"
+version = "0.1.0"
+edition = "2021"
+description = "Player de YouTube leve para Linux"
+publish = false
+
+[dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
