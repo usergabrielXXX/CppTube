@@ -34,6 +34,16 @@ pub fn em_alta(
     categoria: Option<&str>,
     limite: usize,
 ) -> Result<Vec<VideoResumo>, Erro> {
+    Ok(em_alta_pagina(regiao, categoria, limite, None)?.videos)
+}
+
+/// Tendências com suporte a paginação.
+pub fn em_alta_pagina(
+    regiao: &str,
+    categoria: Option<&str>,
+    limite: usize,
+    pagina: Option<&str>,
+) -> Result<PaginaVideos, Erro> {
     let limite = limite.clamp(1, LIMITE_MAXIMO).to_string();
     let mut parametros = vec![
         ("part", "snippet,contentDetails,statistics"),
@@ -45,9 +55,24 @@ pub fn em_alta(
     if let Some(categoria) = categoria {
         parametros.push(("videoCategoryId", categoria));
     }
+    if let Some(pagina) = pagina.filter(|p| !p.trim().is_empty()) {
+        parametros.push(("pageToken", pagina));
+    }
 
     let resposta = requisitar("videos", &parametros)?;
-    interpretar_lista(&resposta)
+    let videos = interpretar_lista(&resposta)?;
+    let proxima_pagina = texto_opcional(&resposta, "nextPageToken");
+    Ok(PaginaVideos {
+        videos,
+        proxima_pagina,
+    })
+}
+
+/// Página de resultados da API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaginaVideos {
+    pub videos: Vec<VideoResumo>,
+    pub proxima_pagina: Option<String>,
 }
 
 /// Busca vídeos pela API oficial.
@@ -56,40 +81,61 @@ pub fn em_alta(
 /// mais 1 unidade por até 50 vídeos. Se os detalhes falharem, a lista básica da
 /// busca ainda é devolvida.
 pub fn buscar(termo: &str, limite: usize) -> Result<Vec<VideoResumo>, Erro> {
+    Ok(buscar_pagina(termo, limite, None)?.videos)
+}
+
+/// Busca vídeos com suporte a paginação.
+pub fn buscar_pagina(
+    termo: &str,
+    limite: usize,
+    pagina: Option<&str>,
+) -> Result<PaginaVideos, Erro> {
     let termo = termo.trim();
 
     if termo.is_empty() {
-        return Ok(Vec::new());
+        return Ok(PaginaVideos {
+            videos: Vec::new(),
+            proxima_pagina: None,
+        });
     }
 
     let limite = limite.clamp(1, LIMITE_MAXIMO);
     let limite_texto = limite.to_string();
+    let mut parametros: Vec<(&str, &str)> = vec![
+        ("part", "snippet"),
+        ("type", "video"),
+        ("q", termo),
+        ("regionCode", REGIAO_PADRAO),
+        ("order", "relevance"),
+        ("safeSearch", "moderate"),
+        ("maxResults", limite_texto.as_str()),
+    ];
+    if let Some(pagina) = pagina.filter(|p| !p.trim().is_empty()) {
+        parametros.push(("pageToken", pagina));
+    }
 
-    let resposta = requisitar(
-        "search",
-        &[
-            ("part", "snippet"),
-            ("type", "video"),
-            ("q", termo),
-            ("regionCode", REGIAO_PADRAO),
-            ("order", "relevance"),
-            ("safeSearch", "moderate"),
-            ("maxResults", limite_texto.as_str()),
-        ],
-    )?;
+    let resposta = requisitar("search", &parametros)?;
 
     let basicos = interpretar_busca(&resposta)?;
+    let proxima_pagina = texto_opcional(&resposta, "nextPageToken");
 
     if basicos.is_empty() {
-        return Ok(basicos);
+        return Ok(PaginaVideos {
+            videos: basicos,
+            proxima_pagina,
+        });
     }
 
     let ids: Vec<String> = basicos.iter().map(|video| video.id.clone()).collect();
 
-    match detalhes(&ids) {
-        Ok(detalhados) => Ok(reordenar(detalhados, &ids)),
-        Err(_) => Ok(basicos),
-    }
+    let videos = match detalhes(&ids) {
+        Ok(detalhados) => reordenar(detalhados, &ids),
+        Err(_) => basicos,
+    };
+    Ok(PaginaVideos {
+        videos,
+        proxima_pagina,
+    })
 }
 
 /// Completa os dados de vídeos a partir dos identificadores.
@@ -115,6 +161,193 @@ pub fn detalhes(ids: &[String]) -> Result<Vec<VideoResumo>, Erro> {
     )?;
 
     interpretar_lista(&resposta)
+}
+
+/// Lista categorias de vídeo disponíveis para a região.
+pub fn categorias_video(regiao: &str) -> Result<Vec<CategoriaVideo>, Erro> {
+    let resposta = requisitar(
+        "videoCategories",
+        &[("part", "snippet"), ("regionCode", regiao), ("hl", "pt_BR")],
+    )?;
+    Ok(interpretar_categorias(&resposta))
+}
+
+/// Obtém dados públicos de canais por ID.
+#[allow(dead_code)]
+pub fn canais_por_ids(ids: &[String]) -> Result<Vec<CanalResumo>, Erro> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let lista = ids
+        .iter()
+        .take(LIMITE_MAXIMO)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let resposta = requisitar(
+        "channels",
+        &[
+            ("part", "snippet,statistics,contentDetails"),
+            ("id", lista.as_str()),
+            ("maxResults", "50"),
+        ],
+    )?;
+    Ok(interpretar_canais(&resposta))
+}
+
+/// Lista playlists públicas de um canal.
+#[allow(dead_code)]
+pub fn playlists_do_canal(id_canal: &str, limite: usize) -> Result<Vec<PlaylistResumo>, Erro> {
+    let limite = limite.clamp(1, LIMITE_MAXIMO).to_string();
+    let resposta = requisitar(
+        "playlists",
+        &[
+            ("part", "snippet,contentDetails"),
+            ("channelId", id_canal),
+            ("maxResults", limite.as_str()),
+        ],
+    )?;
+    Ok(interpretar_playlists(&resposta))
+}
+
+/// Lista vídeos de uma playlist (inclusive uploads do canal).
+#[allow(dead_code)]
+pub fn itens_playlist(id_playlist: &str, limite: usize) -> Result<Vec<VideoResumo>, Erro> {
+    let limite = limite.clamp(1, LIMITE_MAXIMO).to_string();
+    let resposta = requisitar(
+        "playlistItems",
+        &[
+            ("part", "snippet,contentDetails"),
+            ("playlistId", id_playlist),
+            ("maxResults", limite.as_str()),
+        ],
+    )?;
+    let basicos = interpretar_itens_playlist(&resposta)?;
+    if basicos.is_empty() {
+        return Ok(basicos);
+    }
+    let ids: Vec<String> = basicos.iter().map(|v| v.id.clone()).collect();
+    match detalhes(&ids) {
+        Ok(detalhados) => Ok(reordenar(detalhados, &ids)),
+        Err(_) => Ok(basicos),
+    }
+}
+
+/// Regiões suportadas pela API (para configuração).
+#[allow(dead_code)]
+pub fn regioes() -> Result<Vec<ItemI18n>, Erro> {
+    let resposta = requisitar("i18nRegions", &[("part", "snippet"), ("hl", "pt_BR")])?;
+    Ok(interpretar_i18n(&resposta, "gl"))
+}
+
+/// Idiomas suportados pela API (para configuração).
+#[allow(dead_code)]
+pub fn idiomas() -> Result<Vec<ItemI18n>, Erro> {
+    let resposta = requisitar("i18nLanguages", &[("part", "snippet"), ("hl", "pt_BR")])?;
+    Ok(interpretar_i18n(&resposta, "hl"))
+}
+
+/// Busca com filtros extras.
+#[allow(dead_code)]
+pub fn buscar_avancado(opcoes: &BuscaAvancada) -> Result<Vec<VideoResumo>, Erro> {
+    let termo = opcoes.termo.trim();
+    if termo.is_empty() && opcoes.canal_id.is_none() && opcoes.relacionado_a.is_none() {
+        return Ok(Vec::new());
+    }
+
+    let limite = opcoes.limite.clamp(1, LIMITE_MAXIMO).to_string();
+    let mut parametros: Vec<(&str, &str)> = vec![
+        ("part", "snippet"),
+        ("type", opcoes.tipo.as_deref().unwrap_or("video")),
+        ("maxResults", limite.as_str()),
+        ("safeSearch", "moderate"),
+    ];
+    if !termo.is_empty() {
+        parametros.push(("q", termo));
+    }
+    let regiao = opcoes.regiao.as_deref().unwrap_or(REGIAO_PADRAO);
+    parametros.push(("regionCode", regiao));
+    if let Some(ordem) = opcoes.ordem.as_deref() {
+        parametros.push(("order", ordem));
+    }
+    if let Some(canal) = opcoes.canal_id.as_deref() {
+        parametros.push(("channelId", canal));
+    }
+    if let Some(evento) = opcoes.evento_ao_vivo.as_deref() {
+        parametros.push(("eventType", evento));
+    }
+    if let Some(duracao) = opcoes.duracao.as_deref() {
+        parametros.push(("videoDuration", duracao));
+    }
+    if let Some(publicado_apos) = opcoes.publicado_apos.as_deref() {
+        parametros.push(("publishedAfter", publicado_apos));
+    }
+    if let Some(relacionado) = opcoes.relacionado_a.as_deref() {
+        parametros.push(("relatedToVideoId", relacionado));
+    }
+
+    let resposta = requisitar("search", &parametros)?;
+    let basicos = interpretar_busca(&resposta)?;
+    if basicos.is_empty() {
+        return Ok(basicos);
+    }
+    let ids: Vec<String> = basicos.iter().map(|video| video.id.clone()).collect();
+    match detalhes(&ids) {
+        Ok(detalhados) => Ok(reordenar(detalhados, &ids)),
+        Err(_) => Ok(basicos),
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+#[allow(dead_code)]
+pub struct BuscaAvancada {
+    pub termo: String,
+    pub limite: usize,
+    pub regiao: Option<String>,
+    pub ordem: Option<String>, // date, rating, relevance, title, viewCount
+    pub canal_id: Option<String>,
+    pub evento_ao_vivo: Option<String>, // live, completed, upcoming
+    pub duracao: Option<String>,        // short, medium, long
+    pub publicado_apos: Option<String>, // RFC3339
+    pub relacionado_a: Option<String>,
+    pub tipo: Option<String>, // video, channel, playlist
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoriaVideo {
+    pub id: String,
+    pub titulo: String,
+    pub atribuivel: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct CanalResumo {
+    pub id: String,
+    pub titulo: String,
+    pub descricao: Option<String>,
+    pub miniatura: Option<String>,
+    pub inscritos: Option<u64>,
+    pub uploads_playlist: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct PlaylistResumo {
+    pub id: String,
+    pub titulo: String,
+    pub canal: Option<String>,
+    pub quantidade_videos: Option<u64>,
+    pub miniatura: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct ItemI18n {
+    pub codigo: String,
+    pub nome: String,
 }
 
 /// Devolve o caminho do cache de miniaturas.
@@ -256,6 +489,199 @@ fn requisitar(recurso: &str, parametros: &[(&str, &str)]) -> Result<Value, Erro>
     Ok(valor)
 }
 
+fn interpretar_categorias(valor: &Value) -> Vec<CategoriaVideo> {
+    valor
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id")?.as_str()?.to_string();
+                    let snippet = item.get("snippet");
+                    let titulo = snippet
+                        .and_then(|s| s.get("title"))
+                        .and_then(Value::as_str)?
+                        .to_string();
+                    let atribuivel = snippet
+                        .and_then(|s| s.get("assignable"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    Some(CategoriaVideo {
+                        id,
+                        titulo,
+                        atribuivel,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn interpretar_canais(valor: &Value) -> Vec<CanalResumo> {
+    valor
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id")?.as_str()?.to_string();
+                    let snippet = item.get("snippet");
+                    let titulo = snippet
+                        .and_then(|s| s.get("title"))
+                        .and_then(Value::as_str)?
+                        .to_string();
+                    let descricao = snippet
+                        .and_then(|s| s.get("description"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let miniatura = snippet
+                        .and_then(|s| s.get("thumbnails"))
+                        .and_then(escolher_miniatura);
+                    let inscritos = item
+                        .get("statistics")
+                        .and_then(|s| s.get("subscriberCount"))
+                        .and_then(|v| v.as_str())
+                        .and_then(|t| t.parse::<u64>().ok());
+                    let uploads_playlist = item
+                        .get("contentDetails")
+                        .and_then(|c| c.get("relatedPlaylists"))
+                        .and_then(|r| r.get("uploads"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    Some(CanalResumo {
+                        id,
+                        titulo,
+                        descricao,
+                        miniatura,
+                        inscritos,
+                        uploads_playlist,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn interpretar_playlists(valor: &Value) -> Vec<PlaylistResumo> {
+    valor
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id")?.as_str()?.to_string();
+                    let snippet = item.get("snippet")?;
+                    let titulo = snippet.get("title")?.as_str()?.to_string();
+                    let canal = snippet
+                        .get("channelTitle")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let quantidade_videos = item
+                        .get("contentDetails")
+                        .and_then(|c| c.get("itemCount"))
+                        .and_then(Value::as_u64);
+                    let miniatura = escolher_miniatura(snippet);
+                    Some(PlaylistResumo {
+                        id,
+                        titulo,
+                        canal,
+                        quantidade_videos,
+                        miniatura,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn interpretar_itens_playlist(valor: &Value) -> Result<Vec<VideoResumo>, Erro> {
+    let itens = valor
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Erro::RespostaInvalida {
+            programa: "API do YouTube".to_string(),
+            motivo: "campo `items` ausente ou inválido".to_string(),
+        })?;
+
+    Ok(itens.iter().filter_map(interpretar_item_playlist).collect())
+}
+
+fn interpretar_item_playlist(item: &Value) -> Option<VideoResumo> {
+    let snippet = item.get("snippet")?;
+    let id = snippet
+        .get("resourceId")
+        .and_then(|r| r.get("videoId"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            item.get("contentDetails")
+                .and_then(|c| c.get("videoId"))
+                .and_then(Value::as_str)
+        })?
+        .to_string();
+    let titulo = snippet.get("title")?.as_str()?.to_string();
+    let canal = snippet
+        .get("channelTitle")
+        .or_else(|| snippet.get("videoOwnerChannelTitle"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let canal_id = snippet
+        .get("channelId")
+        .or_else(|| snippet.get("videoOwnerChannelId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let publicado_em = snippet
+        .get("publishedAt")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let miniatura = escolher_miniatura(snippet);
+
+    Some(VideoResumo {
+        url: VideoResumo::url_do_id(&id),
+        id,
+        titulo,
+        canal,
+        canal_id,
+        duracao_segundos: None,
+        visualizacoes: None,
+        publicado_em,
+        ao_vivo: false,
+        miniatura,
+    })
+}
+
+fn interpretar_i18n(valor: &Value, chave_id: &str) -> Vec<ItemI18n> {
+    valor
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let codigo = item.get("id")?.as_str()?.to_string();
+                    let nome = item
+                        .get("snippet")
+                        .and_then(|s| s.get("name"))
+                        .and_then(Value::as_str)
+                        .or_else(|| {
+                            if chave_id == "gl" {
+                                item.get("snippet")
+                                    .and_then(|s| s.get("gl"))
+                                    .and_then(Value::as_str)
+                            } else {
+                                None
+                            }
+                        })?
+                        .to_string();
+                    Some(ItemI18n { codigo, nome })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn erro_da_api(valor: &Value) -> Option<Erro> {
     let erro = valor.get("error")?;
     let codigo = erro.get("code").and_then(Value::as_u64).unwrap_or(0) as u16;
@@ -370,6 +796,15 @@ fn eh_ao_vivo(snippet: &Value, duracao: Option<&str>) -> bool {
         .unwrap_or("none");
 
     status == "live" || duracao == Some("P0D")
+}
+
+fn texto_opcional(valor: &Value, chave: &str) -> Option<String> {
+    valor
+        .get(chave)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
 }
 
 fn texto(valor: &Value, chave: &str) -> Option<String> {

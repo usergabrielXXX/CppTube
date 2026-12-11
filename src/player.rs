@@ -15,7 +15,9 @@ use crate::{comando, erro::Erro};
 const NOME_SOCKET: &str = "rusttube-mpv.sock";
 
 /// Formato preferido: H.264 até 720p (único codec com VA-API nesta GPU).
-const FORMATO_YTDLP: &str = "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720]";
+/// Inclui fallbacks para evitar ficar sem áudio quando um stream expira (403).
+const FORMATO_YTDLP: &str =
+    "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720][vcodec^=avc1]/bv*[height<=720]+ba/b[height<=720]/best";
 
 const ESPERA_SOCKET: Duration = Duration::from_secs(5);
 const INTERVALO_ESPERA: Duration = Duration::from_millis(100);
@@ -224,6 +226,7 @@ fn garantir_mpv_com_wid(wid: Option<u64>) -> Result<(), Erro> {
         .arg(format!("--ytdl-format={FORMATO_YTDLP}"))
         .arg("--cache=yes")
         .arg("--cache-on-disk=no")
+        .arg("--demuxer-readahead-secs=30")
         .arg("--keep-open=no");
 
     if let Some(wid) = wid {

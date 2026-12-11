@@ -11,7 +11,7 @@ use relm4::prelude::*;
 use crate::erro::Erro;
 use crate::player::EventoPlayer;
 use crate::video::VideoResumo;
-use crate::{fonte, formato, player, sponsorblock, youtube};
+use crate::{fonte, formato, player, sponsorblock, youtube, ytdlp};
 
 const ESTILO: &str = include_str!("../gui/relm4/estilo.css");
 const COLUNAS: usize = 3;
@@ -90,6 +90,13 @@ const CHIPS: [Chip; 12] = [
     },
 ];
 
+#[derive(Clone, Debug)]
+enum Consulta {
+    Tendencias,
+    Categoria { rotulo: String, categoria: String },
+    Busca(String),
+}
+
 struct JanelaPrincipal {
     /// Texto que descreve a lista atual (tendências, categoria ou busca).
     cabecalho: String,
@@ -115,6 +122,20 @@ struct JanelaPrincipal {
     revelador_video: gtk::Revealer,
     /// Janela X11 filha usada pelo mpv.
     video_embutido: Option<crate::embutido::JanelaVideo>,
+    /// Volume atual conhecido (0-100).
+    volume_atual: f64,
+    /// Volume para restaurar ao sair do mudo.
+    volume_antes_mudo: f64,
+    /// Habilita o pulo automático de trechos SponsorBlock.
+    sponsorblock_ativo: bool,
+    /// Consulta atual (para paginação).
+    consulta: Consulta,
+    /// Token da próxima página da API, quando houver.
+    proxima_pagina: Option<String>,
+    /// Vídeos já carregados na lista atual.
+    videos: Vec<VideoResumo>,
+    /// Botão "Carregar mais".
+    botao_mais: gtk::Button,
 }
 
 struct Widgets {
@@ -123,6 +144,7 @@ struct Widgets {
     estado: gtk::Label,
     area_video: gtk::DrawingArea,
     revelador_video: gtk::Revealer,
+    botao_mais: gtk::Button,
 }
 
 /// Barra de reprodução na base da janela.
@@ -150,8 +172,10 @@ enum Mensagem {
     },
     Resultados {
         geracao: u64,
-        videos: Result<Vec<VideoResumo>, Erro>,
+        videos: Result<(Vec<VideoResumo>, Option<String>), Erro>,
+        anexar: bool,
     },
+    CarregarMais,
     AbrirVideo {
         url: String,
         titulo: String,
@@ -162,6 +186,8 @@ enum Mensagem {
         resultado: Result<(), Erro>,
     },
     AlternarPausa,
+    AlternarMudo,
+    AjustarVolume(f64),
     Mover(f64),
     IrPara(f64),
     Volume(f64),
@@ -173,6 +199,7 @@ enum Mensagem {
         video_id: String,
         segmentos: Vec<sponsorblock::Segmento>,
     },
+    AlternarSponsorBlock,
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -217,6 +244,13 @@ impl SimpleComponent for JanelaPrincipal {
             area_video: widgets.area_video,
             revelador_video: widgets.revelador_video,
             video_embutido: None,
+            volume_atual: 100.0,
+            volume_antes_mudo: 100.0,
+            sponsorblock_ativo: true,
+            consulta: Consulta::Tendencias,
+            proxima_pagina: None,
+            videos: Vec::new(),
+            botao_mais: widgets.botao_mais,
         };
 
         let sender_eventos = sender.clone();
@@ -244,14 +278,25 @@ impl SimpleComponent for JanelaPrincipal {
             Mensagem::CarregarCategoria { rotulo, categoria } => {
                 self.carregar_categoria(rotulo, categoria, &sender);
             }
-            Mensagem::Resultados { geracao, videos } => {
+            Mensagem::Resultados {
+                geracao,
+                videos,
+                anexar,
+            } => {
                 if geracao != self.geracao {
                     return;
                 }
 
                 match videos {
-                    Ok(videos) => self.exibir_resultados(videos, &sender),
+                    Ok((videos, proxima_pagina)) => {
+                        self.exibir_resultados(videos, proxima_pagina, anexar, &sender)
+                    }
                     Err(erro) => self.mostrar_erro("Não foi possível carregar", &erro),
+                }
+            }
+            Mensagem::CarregarMais => {
+                if self.proxima_pagina.is_some() {
+                    self.carregar_consulta(true, &sender);
                 }
             }
             Mensagem::AbrirVideo { url, titulo, canal } => {
@@ -290,6 +335,32 @@ impl SimpleComponent for JanelaPrincipal {
             },
             Mensagem::AlternarPausa => {
                 self.executar_controle(&sender, || player::alternar_pausa().map(|_| ()));
+            }
+            Mensagem::AlternarMudo => {
+                let novo = if self.volume_atual > 0.5 {
+                    self.volume_antes_mudo = self.volume_atual;
+                    0.0
+                } else {
+                    if self.volume_antes_mudo <= 0.5 {
+                        self.volume_antes_mudo = 100.0;
+                    }
+                    self.volume_antes_mudo
+                };
+                self.volume_atual = novo;
+                self.barra.volume.set_value(novo);
+                self.executar_controle(
+                    &sender,
+                    move || player::definir_volume(novo.round() as u32),
+                );
+            }
+            Mensagem::AjustarVolume(delta) => {
+                let novo = (self.volume_atual + delta).clamp(0.0, 100.0);
+                self.volume_atual = novo;
+                self.barra.volume.set_value(novo);
+                self.executar_controle(
+                    &sender,
+                    move || player::definir_volume(novo.round() as u32),
+                );
             }
             Mensagem::Mover(segundos) => {
                 self.executar_controle(&sender, move || player::mover(segundos));
@@ -351,12 +422,26 @@ impl SimpleComponent for JanelaPrincipal {
                     let total = segmentos.len();
                     self.segmentos = segmentos;
                     if total > 0 {
+                        let estado = if self.sponsorblock_ativo {
+                            "ativo"
+                        } else {
+                            "desativado"
+                        };
                         self.atualizar_estado(
-                            &format!("SponsorBlock: {total} trecho(s) serão pulados neste vídeo."),
+                            &format!("SponsorBlock: {total} trecho(s) encontrado(s) ({estado})."),
                             false,
                         );
                     }
                 }
+            }
+            Mensagem::AlternarSponsorBlock => {
+                self.sponsorblock_ativo = !self.sponsorblock_ativo;
+                let texto = if self.sponsorblock_ativo {
+                    "SponsorBlock ativado."
+                } else {
+                    "SponsorBlock desativado."
+                };
+                self.atualizar_estado(texto, false);
             }
         }
     }
@@ -364,43 +449,13 @@ impl SimpleComponent for JanelaPrincipal {
 
 impl JanelaPrincipal {
     fn carregar_tendencias(&mut self, sender: &ComponentSender<Self>) {
-        self.geracao += 1;
-        let geracao = self.geracao;
-        self.cabecalho = "Em alta no Brasil".to_string();
-
-        if !youtube::configurada() {
-            self.limpar_grade();
-            self.atualizar_estado(
-                "Pesquise um termo para começar — sem a chave da API, a busca usa yt-dlp.",
-                false,
-            );
-            return;
-        }
-
-        self.atualizar_estado("Carregando vídeos em alta no Brasil…", false);
-        let sender = sender.clone();
-
-        thread::spawn(move || {
-            let videos = fonte::tendencias(fonte::LIMITE_INTERFACE)
-                .inspect(|videos| fonte::preparar_miniaturas(videos));
-
-            sender.input(Mensagem::Resultados { geracao, videos });
-        });
+        self.consulta = Consulta::Tendencias;
+        self.carregar_consulta(false, sender);
     }
 
     fn carregar_busca(&mut self, termo: String, sender: &ComponentSender<Self>) {
-        self.geracao += 1;
-        let geracao = self.geracao;
-        self.cabecalho = format!("Resultados para “{termo}”");
-        self.atualizar_estado(&format!("Buscando por “{termo}”…"), false);
-        let sender = sender.clone();
-
-        thread::spawn(move || {
-            let videos = fonte::buscar(&termo, fonte::LIMITE_INTERFACE)
-                .inspect(|videos| fonte::preparar_miniaturas(videos));
-
-            sender.input(Mensagem::Resultados { geracao, videos });
-        });
+        self.consulta = Consulta::Busca(termo);
+        self.carregar_consulta(false, sender);
     }
 
     fn carregar_categoria(
@@ -409,47 +464,131 @@ impl JanelaPrincipal {
         categoria: &'static str,
         sender: &ComponentSender<Self>,
     ) {
-        self.geracao += 1;
-        let geracao = self.geracao;
-        self.cabecalho = format!("Em alta em {rotulo}");
+        self.consulta = Consulta::Categoria {
+            rotulo,
+            categoria: categoria.to_string(),
+        };
+        self.carregar_consulta(false, sender);
+    }
 
-        if !youtube::configurada() {
+    fn carregar_consulta(&mut self, anexar: bool, sender: &ComponentSender<Self>) {
+        let consulta = self.consulta.clone();
+        let pagina = if anexar {
+            self.proxima_pagina.clone()
+        } else {
+            self.geracao += 1;
+            self.proxima_pagina = None;
+            self.videos.clear();
             self.limpar_grade();
+            self.botao_mais.set_visible(false);
+            None
+        };
+
+        let geracao = self.geracao;
+        self.cabecalho = match &consulta {
+            Consulta::Tendencias => "Em alta no Brasil".to_string(),
+            Consulta::Busca(termo) => format!("Resultados para “{termo}”"),
+            Consulta::Categoria { rotulo, .. } => format!("Em alta em {rotulo}"),
+        };
+
+        if !youtube::configurada() && !matches!(consulta, Consulta::Busca(_)) {
             self.atualizar_estado(
-                "A categoria precisa da chave da API; use a busca ou configure a chave.",
+                "A API do YouTube não está configurada; use a busca ou configure a chave.",
                 false,
             );
             return;
         }
 
-        self.atualizar_estado(&format!("Carregando {rotulo}…"), false);
+        self.atualizar_estado(
+            &if anexar {
+                "Carregando mais vídeos…".to_string()
+            } else {
+                match &consulta {
+                    Consulta::Busca(termo) => format!("Buscando por “{termo}”…"),
+                    Consulta::Categoria { rotulo, .. } => format!("Carregando {rotulo}…"),
+                    Consulta::Tendencias => "Carregando vídeos em alta no Brasil…".to_string(),
+                }
+            },
+            false,
+        );
+
         let sender = sender.clone();
-
         thread::spawn(move || {
-            let videos = fonte::tendencias_categoria(categoria, fonte::LIMITE_INTERFACE)
-                .inspect(|videos| fonte::preparar_miniaturas(videos));
+            let resultado = match consulta {
+                Consulta::Tendencias => youtube::em_alta_pagina(
+                    youtube::REGIAO_PADRAO,
+                    None,
+                    fonte::LIMITE_INTERFACE,
+                    pagina.as_deref(),
+                )
+                .map(|p| (p.videos, p.proxima_pagina)),
+                Consulta::Categoria { categoria, .. } => youtube::em_alta_pagina(
+                    youtube::REGIAO_PADRAO,
+                    Some(&categoria),
+                    fonte::LIMITE_INTERFACE,
+                    pagina.as_deref(),
+                )
+                .map(|p| (p.videos, p.proxima_pagina)),
+                Consulta::Busca(termo) => {
+                    // Busca usa API com paginação; fallback yt-dlp só na primeira página.
+                    if youtube::configurada() {
+                        match youtube::buscar_pagina(
+                            &termo,
+                            fonte::LIMITE_INTERFACE,
+                            pagina.as_deref(),
+                        ) {
+                            Ok(p) => Ok((p.videos, p.proxima_pagina)),
+                            Err(erro) => {
+                                if pagina.is_none() {
+                                    eprintln!("aviso: API do YouTube indisponível ({erro}); usando yt-dlp");
+                                    ytdlp::buscar(&termo, fonte::LIMITE_INTERFACE)
+                                        .map(|v| (v, None))
+                                } else {
+                                    Err(erro)
+                                }
+                            }
+                        }
+                    } else {
+                        ytdlp::buscar(&termo, fonte::LIMITE_INTERFACE).map(|v| (v, None))
+                    }
+                }
+            };
 
-            sender.input(Mensagem::Resultados { geracao, videos });
+            let resultado = resultado.inspect(|(videos, _)| {
+                fonte::preparar_miniaturas(videos);
+            });
+
+            sender.input(Mensagem::Resultados {
+                geracao,
+                videos: resultado,
+                anexar,
+            });
         });
     }
 
-    fn exibir_resultados(&mut self, videos: Vec<VideoResumo>, sender: &ComponentSender<Self>) {
-        self.limpar_grade();
+    fn exibir_resultados(
+        &mut self,
+        novos: Vec<VideoResumo>,
+        proxima_pagina: Option<String>,
+        anexar: bool,
+        sender: &ComponentSender<Self>,
+    ) {
+        if !anexar {
+            self.limpar_grade();
+            self.videos.clear();
+        }
 
-        if videos.is_empty() {
+        let inicio = self.videos.len();
+        self.proxima_pagina = proxima_pagina;
+        self.videos.extend(novos);
+
+        if self.videos.is_empty() {
+            self.botao_mais.set_visible(false);
             self.atualizar_estado("Nenhum vídeo encontrado.", false);
             return;
         }
 
-        let total = videos.len();
-        let texto = if total == 1 {
-            format!("{} · 1 vídeo", self.cabecalho)
-        } else {
-            format!("{} · {total} vídeos", self.cabecalho)
-        };
-        self.atualizar_estado(&texto, false);
-
-        for (indice, video) in videos.iter().enumerate() {
+        for (indice, video) in self.videos.iter().enumerate().skip(inicio) {
             let cartao = montar_cartao(video, indice, sender);
             self.grade.attach(
                 &cartao,
@@ -460,11 +599,22 @@ impl JanelaPrincipal {
             );
         }
 
+        let total = self.videos.len();
+        let texto = if total == 1 {
+            format!("{} · 1 vídeo", self.cabecalho)
+        } else {
+            format!("{} · {total} vídeos", self.cabecalho)
+        };
+        self.atualizar_estado(&texto, false);
+        self.botao_mais.set_visible(self.proxima_pagina.is_some());
+
         self.grade.queue_resize();
-        let rolagem = self.rolagem.clone();
-        gtk::glib::idle_add_local_once(move || {
-            rolagem.vadjustment().set_value(0.0);
-        });
+        if !anexar {
+            let rolagem = self.rolagem.clone();
+            gtk::glib::idle_add_local_once(move || {
+                rolagem.vadjustment().set_value(0.0);
+            });
+        }
     }
 
     fn limpar_grade(&self) {
@@ -549,6 +699,10 @@ impl JanelaPrincipal {
         ));
 
         if let Some(volume) = estado.volume {
+            self.volume_atual = volume;
+            if volume > 0.5 {
+                self.volume_antes_mudo = volume;
+            }
             if (self.barra.volume.value() - volume).abs() > 0.5 {
                 self.barra.volume.set_value(volume);
             }
@@ -606,7 +760,7 @@ impl JanelaPrincipal {
         estado: &player::EstadoPlayer,
         sender: &ComponentSender<Self>,
     ) {
-        if self.segmentos.is_empty() {
+        if !self.sponsorblock_ativo || self.segmentos.is_empty() {
             return;
         }
 
@@ -706,12 +860,55 @@ fn montar(
 
     let tecla = gtk::EventControllerKey::new();
     let janela_tecla = janela.clone();
-    tecla.connect_key_pressed(move |_, chave, _, _| {
+    let sender_tecla = sender.clone();
+    tecla.connect_key_pressed(move |_, chave, _, modificadores| {
         if chave == gtk::gdk::Key::Escape {
             janela_tecla.close();
-            gtk::glib::Propagation::Stop
-        } else {
-            gtk::glib::Propagation::Proceed
+            return gtk::glib::Propagation::Stop;
+        }
+
+        if let Some(foco) = gtk::prelude::GtkWindowExt::focus(&janela_tecla) {
+            if foco.downcast_ref::<gtk::Text>().is_some()
+                || foco.downcast_ref::<gtk::Entry>().is_some()
+                || foco.downcast_ref::<gtk::SearchEntry>().is_some()
+            {
+                return gtk::glib::Propagation::Proceed;
+            }
+        }
+
+        // Ignora atalhos com Ctrl/Alt para não conflitar com o desktop.
+        if modificadores.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+            || modificadores.contains(gtk::gdk::ModifierType::ALT_MASK)
+        {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        match chave {
+            gtk::gdk::Key::space | gtk::gdk::Key::k | gtk::gdk::Key::K => {
+                sender_tecla.input(Mensagem::AlternarPausa);
+                gtk::glib::Propagation::Stop
+            }
+            gtk::gdk::Key::j | gtk::gdk::Key::J | gtk::gdk::Key::Left => {
+                sender_tecla.input(Mensagem::Mover(-10.0));
+                gtk::glib::Propagation::Stop
+            }
+            gtk::gdk::Key::l | gtk::gdk::Key::L | gtk::gdk::Key::Right => {
+                sender_tecla.input(Mensagem::Mover(10.0));
+                gtk::glib::Propagation::Stop
+            }
+            gtk::gdk::Key::m | gtk::gdk::Key::M => {
+                sender_tecla.input(Mensagem::AlternarMudo);
+                gtk::glib::Propagation::Stop
+            }
+            gtk::gdk::Key::Up => {
+                sender_tecla.input(Mensagem::AjustarVolume(5.0));
+                gtk::glib::Propagation::Stop
+            }
+            gtk::gdk::Key::Down => {
+                sender_tecla.input(Mensagem::AjustarVolume(-5.0));
+                gtk::glib::Propagation::Stop
+            }
+            _ => gtk::glib::Propagation::Proceed,
         }
     });
     janela.add_controller(tecla);
@@ -819,15 +1016,35 @@ fn montar_topo(
     let menu = gtk::Popover::new();
     let menu_caixa = gtk::Box::new(gtk::Orientation::Vertical, 4);
     menu_caixa.set_margin_all(8);
+
     let atualizar = gtk::Button::with_label("Atualizar tendências");
     atualizar.add_css_class("flat");
     let sender_atualizar = sender.clone();
     atualizar.connect_clicked(move |_| sender_atualizar.input(Mensagem::CarregarTendencias));
+
+    let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
+    sponsor.set_active(true);
+    let sender_sponsor = sender.clone();
+    sponsor.connect_toggled(move |_| {
+        sender_sponsor.input(Mensagem::AlternarSponsorBlock);
+    });
+
+    let dica = gtk::Label::new(Some(
+        "Atalhos: Espaço/K pausa · J/L seek · M mudo · ↑/↓ volume",
+    ));
+    dica.add_css_class("meta");
+    dica.set_xalign(0.0);
+    dica.set_wrap(true);
+    dica.set_max_width_chars(28);
+
     let sair = gtk::Button::with_label("Sair");
     sair.add_css_class("flat");
     let janela_sair = janela.clone();
     sair.connect_clicked(move |_| janela_sair.close());
+
     menu_caixa.append(&atualizar);
+    menu_caixa.append(&sponsor);
+    menu_caixa.append(&dica);
     menu_caixa.append(&sair);
     menu.set_child(Some(&menu_caixa));
     avatar.set_popover(Some(&menu));
@@ -891,6 +1108,16 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     grade.set_valign(gtk::Align::Start);
     conteudo.append(&grade);
 
+    let botao_mais = gtk::Button::with_label("Carregar mais");
+    botao_mais.add_css_class("chip");
+    botao_mais.set_halign(gtk::Align::Center);
+    botao_mais.set_margin_top(16);
+    botao_mais.set_margin_bottom(8);
+    botao_mais.set_visible(false);
+    let sender_mais = sender.clone();
+    botao_mais.connect_clicked(move |_| sender_mais.input(Mensagem::CarregarMais));
+    conteudo.append(&botao_mais);
+
     let rolagem = gtk::ScrolledWindow::new();
     rolagem.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     rolagem.set_hexpand(true);
@@ -908,6 +1135,7 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
             estado,
             area_video,
             revelador_video,
+            botao_mais,
         },
     )
 }

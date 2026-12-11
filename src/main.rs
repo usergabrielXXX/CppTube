@@ -46,6 +46,7 @@ fn executar() -> Result<(), erro::Erro> {
             executar_busca(&termo)
         }
         Some("tendencias") | Some("alta") => executar_tendencias(argumentos.next()),
+        Some("categorias") => executar_categorias(),
         Some("tocar") => {
             let url = argumentos.next().unwrap_or_default();
             executar_tocar(&url)
@@ -103,6 +104,23 @@ fn executar_busca(termo: &str) -> Result<(), erro::Erro> {
     let videos = fonte::buscar(termo, ytdlp::LIMITE_PADRAO)?;
     imprimir_videos(&videos, termo);
 
+    Ok(())
+}
+
+fn executar_categorias() -> Result<(), erro::Erro> {
+    let categorias = youtube::categorias_video(youtube::REGIAO_PADRAO)?;
+    if categorias.is_empty() {
+        println!("nenhuma categoria encontrada");
+        return Ok(());
+    }
+    for c in categorias {
+        let marca = if c.atribuivel {
+            "atribuível"
+        } else {
+            "somente leitura"
+        };
+        println!("{}	{} ({marca})", c.id, c.titulo);
+    }
     Ok(())
 }
 
@@ -285,6 +303,7 @@ Uso:
 Busca:
   buscar <termo>        busca vídeos (API do YouTube, com fallback para yt-dlp)
   tendencias [n]        lista os vídeos em alta no Brasil (1 a 50, padrão 12)
+  categorias            lista categorias de vídeo da API (região BR)
 
 Reprodução:
   tocar <url>           toca a URL no mpv (inicia o player se preciso)

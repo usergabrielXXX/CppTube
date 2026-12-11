@@ -2,8 +2,8 @@ use crate::erro::Erro;
 use crate::video::VideoResumo;
 use crate::{youtube, ytdlp};
 
-/// Quantidade de cartões exibida na grade da interface.
-pub const LIMITE_INTERFACE: usize = 12;
+/// Quantidade de cartões exibida na grade da interface (máximo da API: 50).
+pub const LIMITE_INTERFACE: usize = 50;
 
 /// Busca vídeos usando a API quando houver chave e caindo para o yt-dlp em
 /// qualquer falha (cota, rede ou chave inválida).
@@ -26,6 +26,7 @@ pub fn tendencias(limite: usize) -> Result<Vec<VideoResumo>, Erro> {
 }
 
 /// Tendências de uma categoria oficial do YouTube. Exige a API configurada.
+#[allow(dead_code)]
 pub fn tendencias_categoria(categoria: &str, limite: usize) -> Result<Vec<VideoResumo>, Erro> {
     youtube::em_alta(youtube::REGIAO_PADRAO, Some(categoria), limite)
 }

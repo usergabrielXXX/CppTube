@@ -4,10 +4,10 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 18:43 -04
+> **Última atualização:** 2026-12-11 19:26 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
-> **Último commit de código:** `d67b534` (miniaturas 640x480)
+> **Último commit de código:** `c65e22c` (embed + SponsorBlock)
 
 ## Estado em uma olhada
 
@@ -39,8 +39,13 @@
 - **Streaming validado:** mpv tocou YouTube via IPC, h264 720p, `hwdec=vaapi`.
   Com a interface nova, o app ficou em **PSS ~95 MB** e o mpv em **~149 MB**
   tocando 720p.
-- **Próximo:** polir embed/controles (atalhos, loading/erro, redimensionamento,
-  toggle de SponsorBlock) e depois fila, histórico e inscrições por RSS.
+- **API (recursos):** além de `videos.list` e `search.list`, o cliente agora
+  cobre `videoCategories.list`, `channels.list`, `playlists.list`,
+  `playlistItems.list`, `i18nRegions.list`, `i18nLanguages.list` e busca com
+  filtros (`channelId`, `eventType`, `order`, `videoDuration`,
+  `publishedAfter`, `type`); resultados suportam `pageToken`.
+- **Próximo:** ligar esses recursos na UI (chips dinâmicos, página de canal,
+  filtros de busca), depois fila/histórico/inscrições por RSS.
 
 ## Linha do tempo
 
@@ -235,14 +240,36 @@
 - Validação: **32 testes**, `cargo fmt --check` e `cargo clippy --all-targets --
   -D warnings` limpos.
 
+### 2026-12-11 19:26 -04 — polimento do player, limite 50 e recursos da API
+
+- Polimento da GUI: atalhos (`Espaço/K`, `J/L` ou setas, `M`, `↑/↓`), mudo com
+  restauração de volume, toggle de SponsorBlock no menu e mensagens de estado.
+  Teste manual confirmou pausa, mudo, retomada e seek por atalho.
+- `fonte.rs`: limite da interface elevado para **50** (máximo por página da API).
+- `youtube.rs`: paginação (`nextPageToken`) para busca e tendências; novos
+  recursos: `videoCategories.list`, `channels.list`, `playlists.list`,
+  `playlistItems.list` (com resolução de detalhes), `i18nRegions.list`,
+  `i18nLanguages.list` e `buscar_avancado` com filtros (`channelId`,
+  `eventType`, `order`, `videoDuration`, `publishedAfter`, `relatedToVideoId`,
+  `type`).
+- `interface.rs`: botão **Carregar mais** (pagina API; fallback yt-dlp só na
+  primeira página de busca).
+- `main.rs`: comando `categorias`.
+- Áudio: log mostrou AO PipeWire ativo, mas houve 403 em stream de áudio
+  expirado. Mitigação: fallback de formato yt-dlp mais amplo e
+  `--demuxer-readahead-secs=30`.
+- Validação: `cargo test` (32), `cargo fmt`, `cargo clippy -- -D warnings`.
+
 ## Próximos passos
 
-1. Polir a integração do player: atalhos de teclado (espaço/J/L/M), estado de
-   carregamento/erro mais claro, redimensionamento do embed e toggle/categorias
-   do SponsorBlock.
-2. Parte 5: biblioteca (fila, histórico, inscrições por RSS e preferências).
-3. Avaliar renovação automática de tendências e limpeza do cache de miniaturas.
-4. Manter a chave restrita à YouTube Data API v3 e acompanhar a cota diária.
+1. Ligar os novos recursos da API na UI: chips dinâmicos (`videoCategories`),
+   página de canal/uploads (`channels` + `playlistItems`), filtros de busca e
+   configurações de região/idioma.
+2. Polir embed/redimensionamento e estados de buffering/erro; confirmar áudio
+   em casos de 403.
+3. Parte 5: biblioteca (fila, histórico, inscrições por RSS e preferências).
+4. Avaliar renovação automática de tendências e limpeza do cache de miniaturas.
+5. Manter a chave restrita à YouTube Data API v3 e acompanhar a cota diária.
 
 ## Como retomar
 
