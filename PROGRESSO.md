@@ -4,10 +4,10 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 01:16 -04
+> **Última atualização:** 2026-12-11 01:22 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
-> **Último commit:** `7b1f131`
+> **Último commit antes da Parte 2:** `214f20b`
 
 ## Estado em uma olhada
 
@@ -16,9 +16,13 @@
   padrão). Download só por comando explícito, em fase futura.
 - **Busca/metadados:** `yt-dlp` em processo separado, saída JSON.
 - **Parte 1 concluída:** renomeação, documentação, esqueleto Rust e diagnóstico.
-- **Ambiente:** mpv 0.37.0 instalado; yt-dlp 2024.04.09 (desatualizado).
-- **Próximo:** atualizar o yt-dlp, testar streaming + IPC e implementar
-  `rusttube buscar`.
+- **Parte 2 concluída:** `rusttube buscar <termo>` com 10 resultados, tipos em
+  português e testes unitários do JSON.
+- **Ambiente:** mpv 0.37.0; yt-dlp 2026.12.06 (binário oficial em
+  `~/.local/bin`, com prioridade no PATH).
+- **Streaming validado:** mpv tocou YouTube via IPC, h264 720p, `hwdec=vaapi`,
+  PSS ~118 MB e ~26% de CPU em uma janela de 640x360.
+- **Próximo:** Parte 3 — `rusttube tocar <url>` com mpv + IPC.
 
 ## Linha do tempo
 
@@ -55,13 +59,40 @@
 - Decisão: reprodução **online por streaming**; download apenas por comando
   explícito. O `mpv` usará buffer em RAM e `--cache-on-disk=no`.
 
+### 2026-12-11 01:18 -04 — yt-dlp atualizado e streaming validado
+
+- `yt-dlp` atualizado de 2024.04.09 para **2026.12.06** em `~/.local/bin`
+  (sem sudo; essa pasta vem antes de `/usr/bin` no PATH). O binário do apt
+  continua intacto em `/usr/bin/yt-dlp`.
+- Teste real de `mpv` + IPC em `https://www.youtube.com/watch?v=aqz-KE-bpKQ`:
+  - `loadfile` aceito e reprodução iniciada em **0,6 s**.
+  - Título e duração (634,6 s) lidos pelo socket.
+  - Vídeo **1280x720**, `video-format: h264`, `hwdec-current: vaapi`.
+  - PSS do mpv: **~118 MB**; CPU: **~26%**; nenhum arquivo baixado.
+  - Log confirma `Using hardware decoding (vaapi)` e `VO: [gpu] 1280x720
+    vaapi[nv12]`. Há um aviso de `libva: .../iHD_drv_video.so init failed`,
+    mas a aceleração entra pelo driver `i965`.
+- O script de teste ficou fora do repositório, em `/tmp/opencode/teste_mpv.py`.
+
+### 2026-12-11 01:22 -04 — Parte 2: busca via yt-dlp
+
+- Adicionada a dependência `serde_json` (leitura tolerante do JSON do yt-dlp).
+- `ytdlp.rs`: `VideoResumo` (id, título, canal, duração, visualizações, URL e
+  miniatura), `buscar(termo, limite)` com `ytsearchN:` + `--flat-playlist -J`
+  e `interpretar_busca` tolerante a entradas incompletas.
+- `formato.rs`: duração (`m:ss` / `h:mm:ss`) e visualizações com milhares.
+- `erro.rs`: variantes `ArgumentoAusente` e `RespostaInvalida`.
+- CLI: `rusttube buscar <termo>`, juntando palavras e exibindo 10 resultados.
+- Validação: `cargo test` (9 testes), `cargo clippy -- -D warnings`,
+  `cargo fmt --check` e `cargo build --release`, todos limpos.
+- Teste real: `cargo run -- buscar "big buck bunny"` devolveu 10 vídeos com
+  canal, duração, visualizações e URL.
+
 ## Próximos passos
 
-1. Atualizar o `yt-dlp` em `~/.local/bin` (o do apt está velho).
-2. Testar streaming real com `mpv` + IPC, medindo PSS e CPU.
-3. Parte 2: implementar `rusttube buscar <termo>` com JSON do yt-dlp.
-4. Parte 3: `rusttube tocar <url>` iniciando o mpv e controlando por IPC.
-5. Parte 4: interface GTK3.
+1. Parte 3: `rusttube tocar <url>` iniciando o mpv e controlando por IPC.
+2. Parte 4: interface GTK3 com campo de busca, lista, miniaturas e controles.
+3. Parte 5: biblioteca (fila, histórico, inscrições por RSS, configuração).
 
 ## Como retomar
 
@@ -78,6 +109,9 @@ WebEngine/Electron. Atualize este arquivo com data/hora antes de terminar.
 ## Comandos úteis
 
 ```sh
+# busca no próprio RustTube (10 resultados)
+cargo run -- buscar "termo"
+
 # busca rápida no yt-dlp (sem baixar)
 yt-dlp "ytsearch5:termo" --flat-playlist -J
 

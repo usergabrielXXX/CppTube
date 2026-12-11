@@ -28,7 +28,8 @@ JavaScript do site rodando permanentemente.
 | Linguagem | Rust, edição 2021 |
 | Interface | GTK3 (`gtk-rs`), Linux-first |
 | Busca/metadados | `yt-dlp` em processo separado, saída JSON |
-| Reprodução | `mpv` em processo separado |
+| Reprodução | `mpv` em processo separado, **online por streaming** |
+| Download | Só por comando explícito, em fase futura; nada é salvo por padrão |
 | Controle do player | IPC JSON em socket Unix (`--input-ipc-server`) |
 | Vídeo embutido | Adiado; se necessário, libmpv depois |
 | Configuração | XDG (`~/.config/rusttube`, `~/.cache/rusttube`) |
@@ -64,7 +65,8 @@ cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
 - `comando.rs`: execução de processos externos com captura de saída.
 - `diagnostico.rs`: versões e verificação do ambiente.
 - `erro.rs`: tipo de erro do app, com mensagens em português.
-- `ytdlp.rs`: busca, metadados e formatos (Parte 2).
+- `formato.rs`: formatação de duração e contagem de visualizações.
+- `ytdlp.rs`: busca via `ytsearch`, interpretação do JSON e `VideoResumo`.
 - `player.rs`: processo do mpv, socket IPC e comandos (Parte 3).
 - `interface.rs`: janela GTK3, resultados, fila e atalhos (Parte 4).
 - `configuracao.rs`: preferências e caminhos XDG (Parte 4/5).
@@ -72,8 +74,9 @@ cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
 ## 6. Fases
 
 1. **Estrutura + documentação + diagnóstico** (concluída).
-2. **Busca via yt-dlp**: `--flat-playlist -J`, parsing dos campos usados
-   (id, título, canal, duração, miniaturas) e um comando de CLI para testar.
+2. **Busca via yt-dlp** (concluída): `--flat-playlist -J`, parsing dos campos
+   usados (id, título, canal, duração, visualizações, miniaturas) e comando
+   `rusttube buscar <termo>` com 10 resultados.
 3. **Player mpv + IPC**: iniciar o mpv, carregar URL, play/pause/seek/volume,
    detectar fim e falhas.
 4. **Interface GTK3**: campo de busca, lista de resultados, miniaturas,
