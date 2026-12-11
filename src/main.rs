@@ -2,6 +2,7 @@ mod comando;
 mod diagnostico;
 mod erro;
 mod formato;
+mod interface;
 mod player;
 mod ytdlp;
 
@@ -31,6 +32,7 @@ fn executar() -> Result<(), erro::Erro> {
             Ok(())
         }
         Some("diagnostico") => diagnostico::executar(),
+        Some("interface") | Some("janela") => interface::executar(),
         Some("buscar") => {
             let termo = argumentos.collect::<Vec<_>>().join(" ");
             executar_busca(&termo)
@@ -251,6 +253,7 @@ Reprodução:
   sair                  encerra o mpv
 
 Sistema:
+  interface             abre a janela gráfica (protótipo Relm4/GTK4)
   diagnostico           mostra yt-dlp, mpv, socket e log
   ajuda                 mostra esta ajuda
   versao                mostra a versão"

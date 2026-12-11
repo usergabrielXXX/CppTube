@@ -476,7 +476,7 @@ mod testes {
 
     #[test]
     fn sanitiza_nome_de_usuario() {
-        assert_eq!(identificador_usuario().contains('/'), false);
+        assert!(!identificador_usuario().contains('/'));
     }
 
     #[test]
