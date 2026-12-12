@@ -16,89 +16,14 @@ use crate::{atualizacao, biblioteca, fonte, formato, player, sponsorblock, youtu
 const ESTILO: &str = include_str!("../gui/relm4/estilo.css");
 const COLUNAS: usize = 3;
 
-/// Um chip da faixa superior.
-///
-/// Categorias usam a lista oficial do YouTube (custa 1 unidade de cota);
-/// termos usam a busca (custa 100 unidades); sem nenhum dos dois, o chip
-/// volta para as tendências gerais.
-struct Chip {
-    rotulo: &'static str,
-    categoria: Option<&'static str>,
-    termo: Option<&'static str>,
-}
-
-const CHIPS: [Chip; 12] = [
-    Chip {
-        rotulo: "Tudo",
-        categoria: None,
-        termo: None,
-    },
-    Chip {
-        rotulo: "Notícias",
-        categoria: Some("25"),
-        termo: None,
-    },
-    Chip {
-        rotulo: "Podcasts",
-        categoria: None,
-        termo: Some("podcast"),
-    },
-    Chip {
-        rotulo: "Jogos",
-        categoria: Some("20"),
-        termo: None,
-    },
-    Chip {
-        rotulo: "Música",
-        categoria: Some("10"),
-        termo: None,
-    },
-    Chip {
-        rotulo: "Inteligência artificial",
-        categoria: None,
-        termo: Some("inteligência artificial"),
-    },
-    Chip {
-        rotulo: "Mixes",
-        categoria: None,
-        termo: Some("mix"),
-    },
-    Chip {
-        rotulo: "Linux",
-        categoria: None,
-        termo: Some("linux"),
-    },
-    Chip {
-        rotulo: "Economia",
-        categoria: None,
-        termo: Some("economia"),
-    },
-    Chip {
-        rotulo: "Hardware de computador",
-        categoria: None,
-        termo: Some("hardware de computador"),
-    },
-    Chip {
-        rotulo: "Ao vivo",
-        categoria: None,
-        termo: Some("ao vivo"),
-    },
-    Chip {
-        rotulo: "Psicologia",
-        categoria: None,
-        termo: Some("psicologia"),
-    },
-];
-
 #[derive(Clone, Debug)]
 enum Consulta {
     Tendencias,
-    Categoria { rotulo: String, categoria: String },
     Busca(String),
 }
 
 struct JanelaPrincipal {
-    /// Texto que descreve a lista atual (tendências, categoria ou busca).
+    /// Texto que descreve a lista atual (tendências ou busca).
     cabecalho: String,
     /// Evita que uma resposta antiga sobrescreva uma busca mais recente.
     geracao: u64,
@@ -139,7 +64,6 @@ struct JanelaPrincipal {
     ordem_busca: String,
     duracao_busca: String,
     ao_vivo_busca: bool,
-    chips_box: gtk::Box,
     fila: Vec<VideoResumo>,
     regiao: String,
     idioma: String,
@@ -155,7 +79,6 @@ struct Widgets {
     area_video: gtk::DrawingArea,
     revelador_video: gtk::Revealer,
     botao_mais: gtk::Button,
-    chips_box: gtk::Box,
 }
 
 /// Barra de reprodução na base da janela.
@@ -177,10 +100,6 @@ struct BarraPlayer {
 enum Mensagem {
     Buscar(String),
     CarregarTendencias,
-    CarregarCategoria {
-        rotulo: String,
-        categoria: String,
-    },
     Resultados {
         geracao: u64,
         videos: Result<(Vec<VideoResumo>, Option<String>), Erro>,
@@ -219,7 +138,6 @@ enum Mensagem {
     DefinirFiltroOrdem(String),
     DefinirFiltroDuracao(String),
     DefinirFiltroAoVivo(bool),
-    CategoriasCarregadas(Vec<youtube::CategoriaVideo>),
     TocarFila,
     AbrirCanal(String),
     VoltarLista,
@@ -292,7 +210,6 @@ impl SimpleComponent for JanelaPrincipal {
             ordem_busca: "relevance".to_string(),
             duracao_busca: "any".to_string(),
             ao_vivo_busca: false,
-            chips_box: widgets.chips_box,
             fila: Vec::new(),
             regiao,
             idioma,
@@ -306,14 +223,6 @@ impl SimpleComponent for JanelaPrincipal {
         });
 
         sender.input(Mensagem::CarregarTendencias);
-        let sender_cat = sender.clone();
-        thread::spawn(move || {
-            if youtube::configurada() {
-                if let Ok(cats) = youtube::categorias_video(youtube::REGIAO_PADRAO) {
-                    sender_cat.input(Mensagem::CategoriasCarregadas(cats));
-                }
-            }
-        });
 
         ComponentParts { model, widgets: () }
     }
@@ -330,9 +239,6 @@ impl SimpleComponent for JanelaPrincipal {
                 }
             }
             Mensagem::CarregarTendencias => self.carregar_tendencias(&sender),
-            Mensagem::CarregarCategoria { rotulo, categoria } => {
-                self.carregar_categoria(rotulo, categoria, &sender);
-            }
             Mensagem::Resultados {
                 geracao,
                 videos,
@@ -636,9 +542,6 @@ impl SimpleComponent for JanelaPrincipal {
                     self.carregar_busca(t, &sender);
                 }
             }
-            Mensagem::CategoriasCarregadas(categorias) => {
-                self.reconstruir_chips(categorias, &sender);
-            }
             Mensagem::TocarFila => {
                 if let Some(proximo) = self.fila.first().cloned() {
                     self.fila.remove(0);
@@ -689,70 +592,6 @@ impl SimpleComponent for JanelaPrincipal {
 }
 
 impl JanelaPrincipal {
-    fn reconstruir_chips(
-        &self,
-        categorias: Vec<youtube::CategoriaVideo>,
-        sender: &ComponentSender<Self>,
-    ) {
-        while let Some(filho) = self.chips_box.first_child() {
-            self.chips_box.remove(&filho);
-        }
-        let mut botoes: Vec<gtk::Button> = Vec::new();
-
-        let tudo = gtk::Button::with_label("Tudo");
-        tudo.add_css_class("chip");
-        tudo.add_css_class("chip-ativo");
-        tudo.set_cursor_from_name(Some("pointer"));
-        self.chips_box.append(&tudo);
-        botoes.push(tudo);
-
-        for cat in categorias.into_iter().filter(|c| c.atribuivel).take(18) {
-            let botao = gtk::Button::with_label(&cat.titulo);
-            botao.add_css_class("chip");
-            botao.set_cursor_from_name(Some("pointer"));
-            self.chips_box.append(&botao);
-            // store id in tooltip? not clean. We'll use closure with id.
-            let irmaos = self.chips_box.clone();
-            let sender = sender.clone();
-            let rotulo = cat.titulo.clone();
-            let categoria = cat.id.clone();
-            // connect after collecting buttons; easier by connecting now with weak refs
-            botao.connect_clicked(move |este| {
-                // desativa todos irmãos
-                let mut filho = irmaos.first_child();
-                while let Some(w) = filho {
-                    if let Some(b) = w.downcast_ref::<gtk::Button>() {
-                        b.remove_css_class("chip-ativo");
-                    }
-                    filho = w.next_sibling();
-                }
-                este.add_css_class("chip-ativo");
-                sender.input(Mensagem::CarregarCategoria {
-                    rotulo: rotulo.clone(),
-                    categoria: categoria.clone(),
-                });
-            });
-            botoes.push(botao);
-        }
-
-        // wire "Tudo"
-        let irmaos = self.chips_box.clone();
-        let sender0 = sender.clone();
-        if let Some(primeiro) = botoes.first() {
-            primeiro.connect_clicked(move |este| {
-                let mut filho = irmaos.first_child();
-                while let Some(w) = filho {
-                    if let Some(b) = w.downcast_ref::<gtk::Button>() {
-                        b.remove_css_class("chip-ativo");
-                    }
-                    filho = w.next_sibling();
-                }
-                este.add_css_class("chip-ativo");
-                sender0.input(Mensagem::CarregarTendencias);
-            });
-        }
-    }
-
     fn carregar_tendencias(&mut self, sender: &ComponentSender<Self>) {
         self.consulta = Consulta::Tendencias;
         self.carregar_consulta(false, sender);
@@ -819,16 +658,6 @@ impl JanelaPrincipal {
         self.carregar_consulta(false, sender);
     }
 
-    fn carregar_categoria(
-        &mut self,
-        rotulo: String,
-        categoria: String,
-        sender: &ComponentSender<Self>,
-    ) {
-        self.consulta = Consulta::Categoria { rotulo, categoria };
-        self.carregar_consulta(false, sender);
-    }
-
     fn carregar_consulta(&mut self, anexar: bool, sender: &ComponentSender<Self>) {
         let consulta = self.consulta.clone();
         let pagina = if anexar {
@@ -846,7 +675,6 @@ impl JanelaPrincipal {
         self.cabecalho = match &consulta {
             Consulta::Tendencias => "Em alta no Brasil".to_string(),
             Consulta::Busca(termo) => format!("Resultados para “{termo}”"),
-            Consulta::Categoria { rotulo, .. } => format!("Em alta em {rotulo}"),
         };
 
         if !youtube::configurada() && !matches!(consulta, Consulta::Busca(_)) {
@@ -863,7 +691,6 @@ impl JanelaPrincipal {
             } else {
                 match &consulta {
                     Consulta::Busca(termo) => format!("Buscando por “{termo}”…"),
-                    Consulta::Categoria { rotulo, .. } => format!("Carregando {rotulo}…"),
                     Consulta::Tendencias => "Carregando vídeos em alta no Brasil…".to_string(),
                 }
             },
@@ -880,13 +707,6 @@ impl JanelaPrincipal {
                 Consulta::Tendencias => youtube::em_alta_pagina(
                     regiao.as_str(),
                     None,
-                    fonte::LIMITE_INTERFACE,
-                    pagina.as_deref(),
-                )
-                .map(|p| (p.videos, p.proxima_pagina)),
-                Consulta::Categoria { categoria, .. } => youtube::em_alta_pagina(
-                    regiao.as_str(),
-                    Some(&categoria),
                     fonte::LIMITE_INTERFACE,
                     pagina.as_deref(),
                 )
@@ -1424,8 +1244,6 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     let principal = gtk::Box::new(gtk::Orientation::Vertical, 0);
     principal.set_hexpand(true);
 
-    let (chips_scroll, chips_box) = montar_chips(sender);
-    principal.append(&chips_scroll);
     principal.append(&montar_filtros(sender));
 
     let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1456,7 +1274,7 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     conteudo.append(&grade);
 
     let botao_mais = gtk::Button::with_label("Carregar mais");
-    botao_mais.add_css_class("chip");
+    botao_mais.add_css_class("botao-mais");
     botao_mais.set_halign(gtk::Align::Center);
     botao_mais.set_margin_top(16);
     botao_mais.set_margin_bottom(8);
@@ -1491,14 +1309,13 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
             area_video,
             revelador_video,
             botao_mais,
-            chips_box,
         },
     )
 }
 
 fn montar_filtros(sender: &ComponentSender<JanelaPrincipal>) -> gtk::Box {
     let caixa = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    caixa.add_css_class("chips");
+    caixa.add_css_class("filtros");
     caixa.set_margin_start(16);
     caixa.set_margin_end(16);
 
@@ -1547,58 +1364,6 @@ fn montar_filtros(sender: &ComponentSender<JanelaPrincipal>) -> gtk::Box {
     caixa.append(&ao_vivo);
 
     caixa
-}
-
-fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::ScrolledWindow, gtk::Box) {
-    let chips = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    chips.add_css_class("chips");
-    chips.set_valign(gtk::Align::Center);
-
-    let mut botoes = Vec::with_capacity(CHIPS.len());
-
-    for (indice, chip) in CHIPS.iter().enumerate() {
-        let botao = gtk::Button::with_label(chip.rotulo);
-        botao.add_css_class("chip");
-        if indice == 0 {
-            botao.add_css_class("chip-ativo");
-        }
-        botao.set_cursor_from_name(Some("pointer"));
-        chips.append(&botao);
-        botoes.push(botao);
-    }
-
-    for (indice, botao) in botoes.iter().enumerate() {
-        let irmaos = botoes.clone();
-        let sender = sender.clone();
-        let rotulo = CHIPS[indice].rotulo;
-        let categoria = CHIPS[indice].categoria;
-        let termo = CHIPS[indice].termo;
-
-        botao.connect_clicked(move |este| {
-            for irmao in &irmaos {
-                irmao.remove_css_class("chip-ativo");
-            }
-            este.add_css_class("chip-ativo");
-
-            if let Some(categoria) = categoria {
-                sender.input(Mensagem::CarregarCategoria {
-                    rotulo: rotulo.to_string(),
-                    categoria: categoria.to_string(),
-                });
-            } else if let Some(termo) = termo {
-                sender.input(Mensagem::Buscar(termo.to_string()));
-            } else {
-                sender.input(Mensagem::CarregarTendencias);
-            }
-        });
-    }
-
-    let rolagem = gtk::ScrolledWindow::new();
-    rolagem.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
-    rolagem.set_height_request(56);
-    rolagem.set_child(Some(&chips));
-
-    (rolagem, chips)
 }
 
 fn montar_area_video() -> (gtk::Revealer, gtk::DrawingArea) {

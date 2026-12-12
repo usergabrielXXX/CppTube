@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 04:25 -04
+> **Última atualização:** 2026-12-12 04:31 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -465,3 +465,14 @@ cargo run -- diagnostico
   `preferencias.json`. Tela cheia alterna a janela do mpv e o ícone acompanha o
   estado real (`fullscreen` observado via IPC).
 - `.deb` reconstruído e reinstalado; smoke test da interface sem erros.
+
+### 2026-12-12 04:31 -04 — remove faixa de chips
+
+- Removida por completo a faixa de chips de categorias (`remova-1.png`):
+  widgets, mensagens (`CarregarCategoria`, `CategoriasCarregadas`), carregamento
+  dinâmico de `videoCategories` na interface e a consulta por categoria.
+- `Consulta` da GUI ficou só com tendências e busca; os filtros de busca
+  continuam na linha logo abaixo do topo.
+- CSS: `.chips`/`.chip` substituídos por `.filtros` e `button.botao-mais`
+  (usado pelo "Carregar mais").
+- `.deb` reconstruído e reinstalado; conferido por screenshot e smoke test.
