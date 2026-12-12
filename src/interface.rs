@@ -210,11 +210,13 @@ enum Mensagem {
     AlternarSponsorBlock,
     MostrarHistorico,
     MostrarInscricoes,
+    GerenciarInscricoes,
     DefinirFiltroOrdem(String),
     DefinirFiltroDuracao(String),
     DefinirFiltroAoVivo(bool),
     CategoriasCarregadas(Vec<youtube::CategoriaVideo>),
     TocarFila,
+    AbrirCanal(String),
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -533,6 +535,49 @@ impl SimpleComponent for JanelaPrincipal {
                 let sender = sender.clone();
                 thread::spawn(move || {
                     let resultado = biblioteca::videos_de_inscricoes().map(|v| (v, None));
+                    sender.input(Mensagem::Resultados {
+                        geracao,
+                        videos: resultado,
+                        anexar: false,
+                    });
+                });
+            }
+            Mensagem::GerenciarInscricoes => {
+                let lista = biblioteca::listar_inscricoes();
+                if lista.is_empty() {
+                    self.atualizar_estado(
+                        "Nenhuma inscrição RSS salva. Cole uma URL de canal/feed na busca.",
+                        false,
+                    );
+                } else {
+                    self.atualizar_estado(
+                        &format!("Inscrições RSS ({}): {}", lista.len(), lista.join(" | ")),
+                        false,
+                    );
+                }
+            }
+            Mensagem::AbrirCanal(canal_id) => {
+                self.geracao += 1;
+                let geracao = self.geracao;
+                self.cabecalho = "Canal".to_string();
+                self.proxima_pagina = None;
+                self.botao_mais.set_visible(false);
+                self.limpar_grade();
+                self.videos.clear();
+                self.atualizar_estado("Carregando canal…", false);
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let resultado = (|| {
+                        let canais = youtube::canais_por_ids(std::slice::from_ref(&canal_id))?;
+                        let uploads = canais
+                            .first()
+                            .and_then(|c| c.uploads_playlist.clone())
+                            .ok_or_else(|| Erro::RespostaInvalida {
+                                programa: "API do YouTube".to_string(),
+                                motivo: "canal sem playlist de uploads".to_string(),
+                            })?;
+                        youtube::itens_playlist(&uploads, 50).map(|v| (v, None))
+                    })();
                     sender.input(Mensagem::Resultados {
                         geracao,
                         videos: resultado,
@@ -1239,6 +1284,11 @@ fn montar_topo(
     let sender_f = sender.clone();
     fila_btn.connect_clicked(move |_| sender_f.input(Mensagem::TocarFila));
 
+    let gerenciar = gtk::Button::with_label("Gerenciar inscrições");
+    gerenciar.add_css_class("flat");
+    let sender_g = sender.clone();
+    gerenciar.connect_clicked(move |_| sender_g.input(Mensagem::GerenciarInscricoes));
+
     let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
     sponsor.set_active(
         biblioteca::carregar_preferencias()
@@ -1266,6 +1316,7 @@ fn montar_topo(
     menu_caixa.append(&atualizar);
     menu_caixa.append(&historico);
     menu_caixa.append(&inscricoes);
+    menu_caixa.append(&gerenciar);
     menu_caixa.append(&fila_btn);
     menu_caixa.append(&sponsor);
     menu_caixa.append(&dica);
@@ -1700,10 +1751,16 @@ fn montar_cartao(
     titulo.set_halign(gtk::Align::Fill);
     titulo.set_hexpand(true);
 
-    let canal_rotulo = gtk::Label::new(Some(canal));
+    let canal_rotulo = gtk::Button::with_label(canal);
+    canal_rotulo.add_css_class("flat");
     canal_rotulo.add_css_class("canal");
-    canal_rotulo.set_xalign(0.0);
-    canal_rotulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    canal_rotulo.set_halign(gtk::Align::Start);
+    if let Some(canal_id) = video.canal_id.clone() {
+        let sender_canal = sender.clone();
+        canal_rotulo.connect_clicked(move |_| {
+            sender_canal.input(Mensagem::AbrirCanal(canal_id.clone()));
+        });
+    }
 
     let mut partes = vec![formato::visualizacoes_compactas(video.visualizacoes)];
 

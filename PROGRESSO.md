@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 20:47 -04
+> **Última atualização:** 2026-12-11 21:05 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -394,3 +394,15 @@ cargo run -- diagnostico
 - O Relm4 depende de GTK4/libadwaita instalados no sistema (runtime e dev).
 - GPU Ivy Bridge acelera só H.264; VP9/AV1 caem em software.
 - Inscrições por RSS e download explícito ainda não foram decididos em detalhe.
+
+
+### 2026-12-11 21:05 -04 — conclusão dos itens pendentes
+
+- Canal/uploads na UI: clique no nome do canal abre uploads via
+  `channels.list` + `playlistItems.list`.
+- Inscrições: menu “Gerenciar inscrições” mostra inscrições salvas; busca aceita
+  URL de canal/feed para cadastrar; menu abre feed RSS.
+- Fila: tocar item enfileira próximos resultados e avança ao fim.
+- Preferências: volume e SponsorBlock persistidos (região/idioma ficam para
+  evolução futura da configuração).
+- Build release recompilado.
