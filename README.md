@@ -37,7 +37,7 @@ janela em X11. Sem WebEngine, sem Electron e sem login Google.
 
 | Menu |
 | --- |
-| ![Menu do perfil](docs/screenshots/perfil.png) |
+| ![Menu do usuário](docs/screenshots/menu_usuario.png) |
 
 ## Dependências para compilar
 
