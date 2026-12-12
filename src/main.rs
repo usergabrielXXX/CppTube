@@ -1,3 +1,4 @@
+mod biblioteca;
 mod comando;
 mod configuracao;
 mod diagnostico;

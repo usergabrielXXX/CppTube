@@ -11,7 +11,7 @@ use relm4::prelude::*;
 use crate::erro::Erro;
 use crate::player::EventoPlayer;
 use crate::video::VideoResumo;
-use crate::{fonte, formato, player, sponsorblock, youtube, ytdlp};
+use crate::{biblioteca, fonte, formato, player, sponsorblock, youtube, ytdlp};
 
 const ESTILO: &str = include_str!("../gui/relm4/estilo.css");
 const COLUNAS: usize = 3;
@@ -136,6 +136,8 @@ struct JanelaPrincipal {
     videos: Vec<VideoResumo>,
     /// Botão "Carregar mais".
     botao_mais: gtk::Button,
+    /// Evita disparar várias cargas por rolagem.
+    carregando_mais: bool,
 }
 
 struct Widgets {
@@ -200,6 +202,8 @@ enum Mensagem {
         segmentos: Vec<sponsorblock::Segmento>,
     },
     AlternarSponsorBlock,
+    MostrarHistorico,
+    MostrarInscricoes,
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -251,6 +255,7 @@ impl SimpleComponent for JanelaPrincipal {
             proxima_pagina: None,
             videos: Vec::new(),
             botao_mais: widgets.botao_mais,
+            carregando_mais: false,
         };
 
         let sender_eventos = sender.clone();
@@ -287,6 +292,7 @@ impl SimpleComponent for JanelaPrincipal {
                     return;
                 }
 
+                self.carregando_mais = false;
                 match videos {
                     Ok((videos, proxima_pagina)) => {
                         self.exibir_resultados(videos, proxima_pagina, anexar, &sender)
@@ -295,7 +301,8 @@ impl SimpleComponent for JanelaPrincipal {
                 }
             }
             Mensagem::CarregarMais => {
-                if self.proxima_pagina.is_some() {
+                if self.proxima_pagina.is_some() && !self.carregando_mais {
+                    self.carregando_mais = true;
                     self.carregar_consulta(true, &sender);
                 }
             }
@@ -305,6 +312,18 @@ impl SimpleComponent for JanelaPrincipal {
                 self.segmentos.clear();
                 self.ultimo_salto = None;
                 self.video_atual = sponsorblock::id_de_url(&url);
+                let _ = biblioteca::registrar_historico(&VideoResumo {
+                    id: self.video_atual.clone().unwrap_or_else(|| url.clone()),
+                    titulo: titulo.clone(),
+                    canal: canal.clone(),
+                    canal_id: None,
+                    duracao_segundos: None,
+                    visualizacoes: None,
+                    publicado_em: None,
+                    ao_vivo: false,
+                    url: url.clone(),
+                    miniatura: None,
+                });
 
                 if let Some(id) = self.video_atual.clone() {
                     let sender_sb = sender.clone();
@@ -443,6 +462,33 @@ impl SimpleComponent for JanelaPrincipal {
                 };
                 self.atualizar_estado(texto, false);
             }
+            Mensagem::MostrarHistorico => {
+                self.geracao += 1;
+                self.cabecalho = "Histórico".to_string();
+                self.proxima_pagina = None;
+                self.botao_mais.set_visible(false);
+                let videos = biblioteca::carregar_historico();
+                self.exibir_resultados(videos, None, false, &sender);
+            }
+            Mensagem::MostrarInscricoes => {
+                self.geracao += 1;
+                let geracao = self.geracao;
+                self.cabecalho = "Inscrições (RSS)".to_string();
+                self.proxima_pagina = None;
+                self.botao_mais.set_visible(false);
+                self.limpar_grade();
+                self.videos.clear();
+                self.atualizar_estado("Carregando inscrições por RSS…", false);
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let resultado = biblioteca::videos_de_inscricoes().map(|v| (v, None));
+                    sender.input(Mensagem::Resultados {
+                        geracao,
+                        videos: resultado,
+                        anexar: false,
+                    });
+                });
+            }
         }
     }
 }
@@ -454,6 +500,33 @@ impl JanelaPrincipal {
     }
 
     fn carregar_busca(&mut self, termo: String, sender: &ComponentSender<Self>) {
+        let termo = termo.trim().to_string();
+        if termo.contains("feeds/videos.xml") {
+            match biblioteca::adicionar_inscricao(&termo) {
+                Ok(()) => self.atualizar_estado(
+                    "Inscrição RSS adicionada. Abra “Inscrições (RSS)” no menu.",
+                    false,
+                ),
+                Err(e) => self.mostrar_erro("Falha ao salvar inscrição", &e),
+            }
+            return;
+        }
+        if let Some(id) = termo
+            .split("/channel/")
+            .nth(1)
+            .map(|s| s.split(&['/', '?', '&'][..]).next().unwrap_or(""))
+            .filter(|s| s.starts_with("UC"))
+        {
+            let feed = format!("https://www.youtube.com/feeds/videos.xml?channel_id={id}");
+            match biblioteca::adicionar_inscricao(&feed) {
+                Ok(()) => self.atualizar_estado(
+                    &format!("Inscrição RSS adicionada para o canal {id}."),
+                    false,
+                ),
+                Err(e) => self.mostrar_erro("Falha ao salvar inscrição", &e),
+            }
+            return;
+        }
         self.consulta = Consulta::Busca(termo);
         self.carregar_consulta(false, sender);
     }
@@ -969,6 +1042,16 @@ fn montar_topo(
     let sender_atualizar = sender.clone();
     atualizar.connect_clicked(move |_| sender_atualizar.input(Mensagem::CarregarTendencias));
 
+    let historico = gtk::Button::with_label("Histórico");
+    historico.add_css_class("flat");
+    let sender_h = sender.clone();
+    historico.connect_clicked(move |_| sender_h.input(Mensagem::MostrarHistorico));
+
+    let inscricoes = gtk::Button::with_label("Inscrições (RSS)");
+    inscricoes.add_css_class("flat");
+    let sender_i = sender.clone();
+    inscricoes.connect_clicked(move |_| sender_i.input(Mensagem::MostrarInscricoes));
+
     let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
     sponsor.set_active(true);
     let sender_sponsor = sender.clone();
@@ -990,6 +1073,8 @@ fn montar_topo(
     sair.connect_clicked(move |_| janela_sair.close());
 
     menu_caixa.append(&atualizar);
+    menu_caixa.append(&historico);
+    menu_caixa.append(&inscricoes);
     menu_caixa.append(&sponsor);
     menu_caixa.append(&dica);
     menu_caixa.append(&sair);
@@ -1066,6 +1151,14 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     rolagem.set_hexpand(true);
     rolagem.set_vexpand(true);
     rolagem.set_child(Some(&conteudo));
+
+    let sender_scroll = sender.clone();
+    rolagem.vadjustment().connect_value_changed(move |adj| {
+        let restante = adj.upper() - (adj.value() + adj.page_size());
+        if restante < 400.0 {
+            sender_scroll.input(Mensagem::CarregarMais);
+        }
+    });
 
     principal.append(&rolagem);
     corpo.append(&principal);

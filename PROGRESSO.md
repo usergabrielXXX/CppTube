@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 19:42 -04
+> **Última atualização:** 2026-12-11 19:55 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -274,6 +274,21 @@
 - Correção: embed X11 desativado por padrão; o clique volta a abrir o mpv em
   janela externa (caminho estável). O código de embed ficou no projeto para
   retomada futura com abordagem segura ao compositor.
+
+### 2026-12-11 19:55 -04 — carregamento automático, histórico e inscrições RSS
+
+- GUI: “Carregar mais” passou a disparar também ao chegar perto do fim da
+  rolagem (com guarda para evitar cargas repetidas).
+- `biblioteca.rs`: histórico local (`~/.config/rusttube/historico.json`) ao
+  abrir vídeos; inscrições RSS (`inscricoes.json`) com leitura de feeds Atom do
+  YouTube (`feeds/videos.xml`) e exibição na UI.
+- Menu do avatar: atalhos para Histórico e Inscrições (RSS).
+- Busca aceita colar URL de feed RSS (`feeds/videos.xml`) ou URL de canal
+  (`/channel/UC...`) para cadastrar inscrição.
+- Validação: `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` (32).
+- Ainda pendente da lista pedida (1/2/4): chips dinâmicos por
+  `videoCategories.list` na UI, filtros visuais de busca e tela completa de
+  biblioteca/fila/preferências.
 
 ## Próximos passos
 

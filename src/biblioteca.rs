@@ -1,0 +1,184 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use crate::configuracao;
+use crate::erro::Erro;
+use crate::video::VideoResumo;
+
+fn arquivo(nome: &str) -> PathBuf {
+    configuracao::caminho_configuracao()
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join(nome)
+}
+
+pub fn registrar_historico(video: &VideoResumo) -> Result<(), Erro> {
+    let caminho = arquivo("historico.json");
+    let mut itens = carregar_lista(&caminho);
+    itens.retain(|v| v.get("id").and_then(Value::as_str) != Some(video.id.as_str()));
+    itens.insert(
+        0,
+        json!({
+            "id": video.id,
+            "titulo": video.titulo,
+            "canal": video.canal,
+            "url": video.url,
+            "miniatura": video.miniatura,
+        }),
+    );
+    itens.truncate(200);
+    salvar_lista(&caminho, &itens)
+}
+
+pub fn carregar_historico() -> Vec<VideoResumo> {
+    carregar_lista(&arquivo("historico.json"))
+        .into_iter()
+        .filter_map(item_para_video)
+        .collect()
+}
+
+pub fn listar_inscricoes() -> Vec<String> {
+    carregar_lista(&arquivo("inscricoes.json"))
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+pub fn adicionar_inscricao(url: &str) -> Result<(), Erro> {
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        return Ok(());
+    }
+    let caminho = arquivo("inscricoes.json");
+    let mut itens = carregar_lista(&caminho);
+    if !itens.iter().any(|v| v.as_str() == Some(url.as_str())) {
+        itens.insert(0, Value::String(url));
+    }
+    salvar_lista(&caminho, &itens)
+}
+
+#[allow(dead_code)]
+pub fn remover_inscricao(url: &str) -> Result<(), Erro> {
+    let caminho = arquivo("inscricoes.json");
+    let mut itens = carregar_lista(&caminho);
+    itens.retain(|v| v.as_str() != Some(url));
+    salvar_lista(&caminho, &itens)
+}
+
+pub fn videos_de_inscricoes() -> Result<Vec<VideoResumo>, Erro> {
+    let feeds = listar_inscricoes();
+    let mut videos = Vec::new();
+    for feed in feeds {
+        if let Ok(mut itens) = carregar_feed_rss(&feed) {
+            videos.append(&mut itens);
+        }
+    }
+    videos.sort_by(|a, b| b.publicado_em.cmp(&a.publicado_em));
+    videos.truncate(100);
+    Ok(videos)
+}
+
+fn carregar_feed_rss(url: &str) -> Result<Vec<VideoResumo>, Erro> {
+    let corpo = crate::comando::capturar("curl", &["-fsSL", "--max-time", "15", url])?;
+    Ok(parse_atom(&corpo))
+}
+
+fn parse_atom(xml: &str) -> Vec<VideoResumo> {
+    let mut videos = Vec::new();
+    for bloco in xml.split("<entry>").skip(1) {
+        let bloco = bloco.split("</entry>").next().unwrap_or(bloco);
+        let id = extrair_tag(bloco, "yt:videoId").unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let titulo = extrair_tag(bloco, "title").unwrap_or_else(|| "Sem título".to_string());
+        let canal = extrair_tag(bloco, "name");
+        let publicado_em = extrair_tag(bloco, "published");
+        let url = format!("https://www.youtube.com/watch?v={id}");
+        let miniatura = Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"));
+        videos.push(VideoResumo {
+            id: id.clone(),
+            titulo,
+            canal,
+            canal_id: None,
+            duracao_segundos: None,
+            visualizacoes: None,
+            publicado_em,
+            ao_vivo: false,
+            url,
+            miniatura,
+        });
+    }
+    videos
+}
+
+fn extrair_tag(xml: &str, tag: &str) -> Option<String> {
+    let abre = format!("<{tag}>");
+    let fecha = format!("</{tag}>");
+    let inicio = xml.find(&abre)? + abre.len();
+    let fim = xml[inicio..].find(&fecha)? + inicio;
+    let texto = xml[inicio..fim]
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .trim()
+        .to_string();
+    if texto.is_empty() {
+        None
+    } else {
+        Some(texto)
+    }
+}
+
+fn carregar_lista(caminho: &PathBuf) -> Vec<Value> {
+    fs::read_to_string(caminho)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn salvar_lista(caminho: &PathBuf, itens: &[Value]) -> Result<(), Erro> {
+    if let Some(pai) = caminho.parent() {
+        let _ = fs::create_dir_all(pai);
+    }
+    let corpo = serde_json::to_string_pretty(&Value::Array(itens.to_vec())).map_err(|e| {
+        Erro::RespostaInvalida {
+            programa: "biblioteca".to_string(),
+            motivo: e.to_string(),
+        }
+    })?;
+    fs::write(caminho, corpo).map_err(|fonte| Erro::Ambiente {
+        descricao: format!("salvar {}", caminho.display()),
+        fonte,
+    })
+}
+
+fn item_para_video(v: Value) -> Option<VideoResumo> {
+    let id = v.get("id")?.as_str()?.to_string();
+    let titulo = v.get("titulo")?.as_str()?.to_string();
+    let url = v
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| VideoResumo::url_do_id(&id));
+    Some(VideoResumo {
+        id,
+        titulo,
+        canal: v.get("canal").and_then(Value::as_str).map(str::to_string),
+        canal_id: None,
+        duracao_segundos: None,
+        visualizacoes: None,
+        publicado_em: None,
+        ao_vivo: false,
+        url,
+        miniatura: v
+            .get("miniatura")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
+}
