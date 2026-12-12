@@ -153,7 +153,15 @@ Cada fase termina com build limpo, teste manual e commit.
 - **Windows** exigiria MSYS2/GTK4 ou outra UI; o núcleo (yt-dlp + mpv) é
   portátil, então a troca não exigiria reescrever a lógica.
 
-## 9. Regras do projeto
+## 9. Empacotamento e atualização
+
+- **Pacote:** distribuir `.deb` para Linux (binário + desktop entry + dependências).
+- **Atualização automática (planejado):** o app terá opção para buscar atualizações
+  diretamente no repositório GitHub (`usergabrielXXX/RustTube`), baixar o pacote
+  novo e instalar sem desinstalação manual. Verificar versão/assinatura antes de
+  aplicar; mostrar changelog e pedir confirmação.
+
+## 10. Regras do projeto
 
 - Comentários, nomes de funções, variáveis e tipos em português.
 - Commits pequenos e descritivos, uma etapa por vez.
@@ -163,7 +171,7 @@ Cada fase termina com build limpo, teste manual e commit.
 - Não introduzir WebEngine/Electron.
 - Preferir o mínimo de dependências; justificar cada crate nova.
 
-## 10. Pendências
+## 11. Pendências
 
 - Licença do projeto.
 - Assinar eventos do mpv para refletir fim e falhas na interface.
