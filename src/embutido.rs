@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+use std::cell::Cell;
 use std::ffi::c_void;
 
 use relm4::gtk;
@@ -39,6 +40,17 @@ extern "C" {
     fn XRaiseWindow(display: *mut Display, window: u64) -> i32;
     fn XSetWindowBackground(display: *mut Display, window: u64, pixel: u64) -> i32;
     fn XClearWindow(display: *mut Display, window: u64) -> i32;
+    fn XGetGeometry(
+        display: *mut Display,
+        drawable: u64,
+        root: *mut u64,
+        x: *mut i32,
+        y: *mut i32,
+        width: *mut u32,
+        height: *mut u32,
+        border_width: *mut u32,
+        depth: *mut u32,
+    ) -> i32;
 }
 
 #[link(name = "gtk-4")]
@@ -50,6 +62,7 @@ extern "C" {
 pub struct JanelaVideo {
     display: *mut Display,
     janela: u64,
+    visivel: Cell<bool>,
 }
 
 impl JanelaVideo {
@@ -75,16 +88,23 @@ impl JanelaVideo {
                 return None;
             }
 
-            // Fundo preto evita transparência herdada do visual RGBA do GTK.
-            XSetWindowBackground(display, janela_filha, 0);
+            // A janela herda o visual RGBA do GTK. Num visual de 32 bits o
+            // pixel 0 tem alfa zero e deixa o desktop aparecer; por isso o
+            // fundo precisa ser preto opaco (0xFF000000). Em visuais de 24
+            // bits o preto comum (0) já é opaco.
+            let fundo = if profundidade(display, janela_filha) >= 32 {
+                0xFF00_0000
+            } else {
+                0
+            };
+            XSetWindowBackground(display, janela_filha, fundo);
             XClearWindow(display, janela_filha);
-            XMapWindow(display, janela_filha);
-            XRaiseWindow(display, janela_filha);
             XSync(display, 0);
 
             Some(Self {
                 display,
                 janela: janela_filha,
+                visivel: Cell::new(false),
             })
         }
     }
@@ -112,18 +132,26 @@ impl JanelaVideo {
     }
 
     pub fn ocultar(&self) {
+        if !self.visivel.get() {
+            return;
+        }
         unsafe {
             XUnmapWindow(self.display, self.janela);
             XFlush(self.display);
         }
+        self.visivel.set(false);
     }
 
     pub fn mostrar(&self) {
+        if self.visivel.get() {
+            return;
+        }
         unsafe {
             XMapWindow(self.display, self.janela);
             XRaiseWindow(self.display, self.janela);
             XFlush(self.display);
         }
+        self.visivel.set(true);
     }
 }
 
@@ -139,6 +167,33 @@ impl Drop for JanelaVideo {
             }
         }
     }
+}
+
+/// Profundidade do visual da janela; 32 significa RGBA com alfa.
+fn profundidade(display: *mut Display, janela: u64) -> u32 {
+    let mut raiz = 0u64;
+    let mut x = 0i32;
+    let mut y = 0i32;
+    let mut largura = 0u32;
+    let mut altura = 0u32;
+    let mut borda = 0u32;
+    let mut profundidade = 0u32;
+
+    unsafe {
+        XGetGeometry(
+            display,
+            janela,
+            &mut raiz,
+            &mut x,
+            &mut y,
+            &mut largura,
+            &mut altura,
+            &mut borda,
+            &mut profundidade,
+        );
+    }
+
+    profundidade
 }
 
 fn geometria(

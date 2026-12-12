@@ -33,6 +33,7 @@ struct JanelaPrincipal {
     estado: gtk::Label,
     filtros: gtk::Box,
     coluna_direita: gtk::Box,
+    titulo_lateral: gtk::Label,
     lista_lateral: gtk::Box,
     /// Layout de "assistindo": player à esquerda e lista à direita.
     modo_player: bool,
@@ -88,6 +89,7 @@ struct Widgets {
     revelador_video: gtk::Revealer,
     botao_mais: gtk::Button,
     coluna_direita: gtk::Box,
+    titulo_lateral: gtk::Label,
     lista_lateral: gtk::Box,
 }
 
@@ -114,6 +116,9 @@ enum Mensagem {
         geracao: u64,
         videos: Result<(Vec<VideoResumo>, Option<String>), Erro>,
         anexar: bool,
+    },
+    MiniaturasProntas {
+        geracao: u64,
     },
     CarregarMais,
     AbrirVideo {
@@ -204,6 +209,7 @@ impl SimpleComponent for JanelaPrincipal {
             estado: widgets.estado,
             filtros: widgets.filtros,
             coluna_direita: widgets.coluna_direita,
+            titulo_lateral: widgets.titulo_lateral,
             lista_lateral: widgets.lista_lateral,
             modo_player: false,
             barra,
@@ -295,6 +301,11 @@ impl SimpleComponent for JanelaPrincipal {
                         self.exibir_resultados(videos, proxima_pagina, anexar, &sender)
                     }
                     Err(erro) => self.mostrar_erro("Não foi possível carregar", &erro),
+                }
+            }
+            Mensagem::MiniaturasProntas { geracao } => {
+                if geracao == self.geracao {
+                    self.redesenhar_cartoes(&sender);
                 }
             }
             Mensagem::CarregarMais => {
@@ -745,7 +756,6 @@ impl JanelaPrincipal {
         let pagina = if anexar {
             self.proxima_pagina.clone()
         } else {
-            self.sair_modo_player();
             self.geracao += 1;
             self.proxima_pagina = None;
             self.videos.clear();
@@ -759,6 +769,7 @@ impl JanelaPrincipal {
             Consulta::Tendencias => "Em alta no Brasil".to_string(),
             Consulta::Busca(termo) => format!("Resultados para “{termo}”"),
         };
+        self.atualizar_titulo_lateral();
 
         if !youtube::configurada() && !matches!(consulta, Consulta::Busca(_)) {
             self.atualizar_estado(
@@ -843,15 +854,20 @@ impl JanelaPrincipal {
                 }
             };
 
-            let resultado = resultado.inspect(|(videos, _)| {
-                fonte::preparar_miniaturas(videos);
-            });
+            // Mostra a lista imediatamente e baixa as miniaturas em segundo
+            // plano; antes a espera pelas 50 imagens atrasava a tela toda.
+            let miniaturas = resultado.as_ref().ok().map(|(videos, _)| videos.clone());
 
             sender.input(Mensagem::Resultados {
                 geracao,
                 videos: resultado,
                 anexar,
             });
+
+            if let Some(videos) = miniaturas {
+                fonte::preparar_miniaturas(&videos);
+                sender.input(Mensagem::MiniaturasProntas { geracao });
+            }
         });
     }
 
@@ -933,6 +949,7 @@ impl JanelaPrincipal {
     /// Entra no layout de "assistindo": vídeo à esquerda, recomendações à direita.
     fn entrar_modo_player(&mut self, sender: &ComponentSender<Self>) {
         self.modo_player = true;
+        self.atualizar_titulo_lateral();
         self.revelador_video.set_vexpand(true);
         self.area_video.set_vexpand(true);
         self.filtros.set_visible(false);
@@ -987,6 +1004,41 @@ impl JanelaPrincipal {
         }
     }
 
+    fn atualizar_titulo_lateral(&self) {
+        let texto = match &self.consulta {
+            Consulta::Busca(_) => "Resultados",
+            Consulta::Tendencias => "A seguir",
+        };
+        self.titulo_lateral.set_text(texto);
+    }
+
+    /// Redesenha grade e coluna lateral depois que as miniaturas chegaram.
+    fn redesenhar_cartoes(&mut self, sender: &ComponentSender<Self>) {
+        let posicao = self.rolagem.vadjustment().value();
+        self.limpar_grade();
+
+        for (indice, video) in self.videos.iter().enumerate() {
+            let cartao = montar_cartao(video, indice, sender);
+            self.grade.attach(
+                &cartao,
+                (indice % COLUNAS) as i32,
+                (indice / COLUNAS) as i32,
+                1,
+                1,
+            );
+        }
+
+        self.grade.queue_resize();
+        if self.modo_player {
+            self.atualizar_lateral(sender);
+        } else {
+            let rolagem = self.rolagem.clone();
+            gtk::glib::idle_add_local_once(move || {
+                rolagem.vadjustment().set_value(posicao);
+            });
+        }
+    }
+
     fn alternar_tela_cheia(&self) {
         if self.janela.is_fullscreen() {
             self.janela.unfullscreen();
@@ -1032,7 +1084,7 @@ impl JanelaPrincipal {
         self.barra.ajustando.set(false);
         self.barra.escala.set_range(0.0, 1.0);
         self.barra.escala.set_value(0.0);
-        self.barra.tempo.set_text("0:00 / --:--");
+        self.barra.tempo.set_text("Carregando vídeo…");
         self.barra
             .icone_pausa
             .set_icon_name(Some("media-playback-pause-symbolic"));
@@ -1044,6 +1096,13 @@ impl JanelaPrincipal {
         if let Some(video) = &self.video_embutido {
             if self.revelador_video.reveals_child() {
                 video.ajustar(&self.janela, &self.area_video);
+                if estado.ocioso {
+                    // Sem vídeo o child X11 fica transparente e mostra o
+                    // desktop; esconde e deixa o fundo preto do GTK aparecer.
+                    video.ocultar();
+                } else {
+                    video.mostrar();
+                }
             }
         }
 
@@ -1054,27 +1113,36 @@ impl JanelaPrincipal {
         };
         self.barra.icone_pausa.set_icon_name(Some(icone));
 
-        let duracao = estado.duracao.unwrap_or(0.0);
-        if duracao > 0.0 && (self.barra.escala.adjustment().upper() - duracao).abs() > 0.5 {
-            self.barra.escala.set_range(0.0, duracao);
+        // Enquanto o mpv resolve o vídeo (yt-dlp), ainda não há duração nem
+        // posição real: mantém o aviso "Carregando vídeo…" em vez de zerar.
+        let carregando = self.barra.revelador.reveals_child()
+            && !estado.fim
+            && estado.duracao.is_none()
+            && estado.posicao.unwrap_or(0.0) <= 0.0;
+
+        if !carregando {
+            let duracao = estado.duracao.unwrap_or(0.0);
+            if duracao > 0.0 && (self.barra.escala.adjustment().upper() - duracao).abs() > 0.5 {
+                self.barra.escala.set_range(0.0, duracao);
+            }
+
+            let posicao = estado.posicao.unwrap_or(0.0).max(0.0);
+
+            if !self.barra.ajustando.get() {
+                let limite = self.barra.escala.adjustment().upper().max(0.0);
+                self.barra.escala.set_value(posicao.min(limite));
+            }
+
+            let total = if duracao > 0.0 {
+                formato::duracao(Some(duracao as u64))
+            } else {
+                "--:--".to_string()
+            };
+            self.barra.tempo.set_text(&format!(
+                "{} / {total}",
+                formato::duracao(Some(posicao as u64))
+            ));
         }
-
-        let posicao = estado.posicao.unwrap_or(0.0).max(0.0);
-
-        if !self.barra.ajustando.get() {
-            let limite = self.barra.escala.adjustment().upper().max(0.0);
-            self.barra.escala.set_value(posicao.min(limite));
-        }
-
-        let total = if duracao > 0.0 {
-            formato::duracao(Some(duracao as u64))
-        } else {
-            "--:--".to_string()
-        };
-        self.barra.tempo.set_text(&format!(
-            "{} / {total}",
-            formato::duracao(Some(posicao as u64))
-        ));
 
         if let Some(volume) = estado.volume {
             self.volume_atual = volume;
@@ -1165,7 +1233,7 @@ impl JanelaPrincipal {
         self.revelador_video.set_reveal_child(true);
 
         if let Some(video) = &self.video_embutido {
-            video.mostrar();
+            video.ocultar();
             video.ajustar(&self.janela, &self.area_video);
             return Some(video.id());
         }
@@ -1505,7 +1573,7 @@ fn montar_corpo(
     principal.append(&rolagem);
 
     // Coluna de recomendações do modo "assistindo" (oculta fora dele).
-    let (coluna_direita, lista_lateral) = montar_coluna_direita(sender);
+    let (coluna_direita, titulo_lateral, lista_lateral) = montar_coluna_direita(sender);
     coluna_direita.set_visible(false);
 
     corpo.append(&principal);
@@ -1523,6 +1591,7 @@ fn montar_corpo(
             revelador_video,
             botao_mais,
             coluna_direita,
+            titulo_lateral,
             lista_lateral,
         },
     )
@@ -1581,7 +1650,9 @@ fn montar_filtros(sender: &ComponentSender<JanelaPrincipal>) -> gtk::Box {
     caixa
 }
 
-fn montar_coluna_direita(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, gtk::Box) {
+fn montar_coluna_direita(
+    sender: &ComponentSender<JanelaPrincipal>,
+) -> (gtk::Box, gtk::Label, gtk::Box) {
     let coluna = gtk::Box::new(gtk::Orientation::Vertical, 0);
     coluna.add_css_class("coluna-lateral");
     coluna.set_width_request(360);
@@ -1611,7 +1682,7 @@ fn montar_coluna_direita(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box
     coluna.append(&rolagem);
 
     let _ = sender;
-    (coluna, lista)
+    (coluna, titulo, lista)
 }
 
 fn montar_cartao_lateral(

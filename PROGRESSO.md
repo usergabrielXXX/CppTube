@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 05:11 -04
+> **Última atualização:** 2026-12-12 05:50 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `d1d5131` (layout de assistir + tela cheia)
@@ -521,3 +521,28 @@ cargo run -- diagnostico
   escondido (evitava a janela transparente mostrando o desktop) e a grade volta.
 - Validado por clique real (XTEST) e screenshots: grade → assistir → F11 →
   Esc → grade. `fmt`, `clippy -D warnings`, 34 testes e release OK.
+
+### 2026-12-12 05:50 -04 — correções de busca, fundo e carregamento
+
+- **Busca durante o vídeo:** `carregar_consulta` não sai mais do modo player;
+  os novos resultados atualizam a coluna lateral e o título passa a
+  "Resultados". O vídeo continua tocando e a grade inferior fica oculta.
+- **Fundo do player:** a janela filha X11 herda o visual RGBA do GTK; no canal
+  alfa, o pixel preto `0` era transparente e deixava o desktop aparecer.
+  Agora o fundo usa `0xFF000000` (preto opaco) quando a profundidade é 32 bits,
+  o child nasce oculto e só é mapeado quando há vídeo. Enquanto o `yt-dlp`
+  resolve, a barra mostra "Carregando vídeo…" e a área permanece preta.
+- **Miniaturas assíncronas:** os resultados aparecem imediatamente com
+  placeholders; o download roda em segundo plano (grupos de 8) e uma mensagem
+  `MiniaturasProntas` redesenha grade/lateral. Medição: 50 miniaturas em
+  ~3,5 s (antes ~5,8 s em grupos de 4).
+- **Demora no carregamento:** tendências pela API ~0,44 s; 50 miniaturas
+  ~3,5 s; o gargalo real é a extração do `yt-dlp` dentro do mpv, ~5–6 s por
+  vídeo (com picos ocasionais de rede). Testado o cliente `ios` (~4,7 s), mas
+  o ganho foi pequeno e não foi adotado.
+- **mpv órfão:** ao recriar o embed, qualquer `mpv` que ainda use
+  `rusttube-mpv.sock` é encerrado antes de subir o novo, evitando disputa de
+  socket/wid.
+- Validado por XTEST + screenshots: carregando preto, vídeo tocando, busca
+  mantendo a lateral e parada mostrando preto (sem desktop). `fmt`,
+  `clippy -D warnings`, 34 testes e release OK.

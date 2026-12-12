@@ -33,10 +33,10 @@ pub fn tendencias_categoria(categoria: &str, limite: usize) -> Result<Vec<VideoR
 
 /// Baixa as miniaturas para o cache local, ignorando falhas individuais.
 ///
-/// É chamado em segundo plano, antes de a interface montar os cartões. Baixa
-/// em grupos de quatro para não abrir doze processos de uma vez.
+/// É chamado em segundo plano, depois de a interface montar os cartões. Baixa
+/// em grupos de oito: equilibra velocidade e a quantidade de processos `curl`.
 pub fn preparar_miniaturas(videos: &[VideoResumo]) {
-    for grupo in videos.chunks(4) {
+    for grupo in videos.chunks(8) {
         std::thread::scope(|escopo| {
             for video in grupo {
                 escopo.spawn(move || {

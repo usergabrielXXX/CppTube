@@ -17,7 +17,8 @@ ou JavaScript do site rodando permanentemente.
 - Clone completo da interface do YouTube.
 - Login Google, comentários, curtidas e inscrições via OAuth.
 - Suporte a Windows no curto prazo.
-- Reprodução dentro da janela do app (embutir libmpv fica para depois).
+- Embutir libmpv dentro do processo do app; o embed atual usa mpv separado via
+  janela filha X11 (`--wid`).
 - Bloqueio de anúncios como recurso de produto (o `yt-dlp` extrai o stream
   direto; isso é consequência, não objetivo).
 
@@ -34,7 +35,7 @@ ou JavaScript do site rodando permanentemente.
 | Reprodução | `mpv` em processo separado, **online por streaming** |
 | Download | Só por comando explícito, em fase futura; nada é salvo por padrão |
 | Controle do player | IPC JSON em socket Unix (`--input-ipc-server`) |
-| Vídeo embutido | X11 `--wid` ativo; `--x11-bypass-compositor=no` evita o "buraco" do compositor |
+| Vídeo embutido | X11 `--wid` ativo; `--x11-bypass-compositor=no` evita o "buraco" do compositor; child oculto quando ocioso e fundo preto opaco (`0xFF000000` no visual RGBA) |
 | Configuração | XDG (`~/.config/rusttube`, `~/.cache/rusttube`) |
 | Nomes | Funções, variáveis, tipos e comentários em português |
 | Commits | Pequenos, por etapa concluída |
@@ -67,10 +68,16 @@ Fluxo de busca e reprodução:
 2. `fonte.rs` usa a API oficial quando há chave; se a chamada falhar (cota,
    rede ou chave), a busca cai para o `yt-dlp`. Tendências e categorias exigem
    a API.
-3. As miniaturas são baixadas em paralelo para `~/.cache/rusttube/miniaturas/`.
-4. Ao clicar em um cartão, o app inicia o `mpv` (uma vez) com um socket IPC.
+3. Os cartões aparecem na hora, com placeholders; as miniaturas são baixadas
+   em paralelo para `~/.cache/rusttube/miniaturas/` e a lista é redesenhada
+   quando terminam (uma mensagem `MiniaturasProntas`).
+4. Ao clicar em um cartão, o app inicia o `mpv` (uma vez) com um socket IPC e
+   um embed X11 que nasce oculto, com fundo preto opaco.
 5. O app envia `loadfile <url> replace`; o `mpv` resolve a URL com o próprio
-   hook do `yt-dlp` e toca com VA-API.
+   hook do `yt-dlp` e toca com VA-API. Enquanto a extração não termina, o
+   child X11 continua oculto e a barra mostra "Carregando vídeo…".
+6. O tempo até o primeiro quadro é dominado pelo `yt-dlp` (~5–6 s por vídeo);
+   tendências/busca pela API costumam responder em menos de 1 s.
 
 Por que não extrair a URL direta no app: URLs de stream expiram e exigem
 cabeçalhos. Entregar a URL da página ao `mpv` deixa ele cuidar disso.
@@ -96,6 +103,8 @@ quando a API responde; o fallback para `yt-dlp` não usa a chave.
 - `comando.rs`: execução de processos externos, inclusive com entrada padrão.
 - `configuracao.rs`: leitura da chave fora do repositório e caminhos XDG.
 - `diagnostico.rs`: versões e verificação do ambiente.
+- `embutido.rs`: janela filha X11 usada pelo `mpv --wid`; posicionamento,
+  visibilidade idempotente e fundo preto opaco.
 - `erro.rs`: tipo de erro do app, com mensagens em português.
 - `fonte.rs`: escolha entre API e `yt-dlp`, tendências e miniaturas.
 - `formato.rs`: duração, visualizações compactas e tempo relativo.
@@ -123,9 +132,11 @@ quando a API responde; o fallback para `yt-dlp` não usa a chave.
    compositor; barra de controles fica junto do vídeo. Fallback para janela
    externa quando o embed falha. SponsorBlock automático via API (categorias
    padrão). Modo "assistindo" no estilo YouTube (vídeo à esquerda, coluna
-   "A seguir" à direita). Tela cheia é da janela GTK (F11/botão), não do mpv;
-   `Esc` apenas sai da tela cheia. Janela com decoração normal
-   (fechar/minimizar/maximizar) e abertura maximizada.
+   "A seguir" à direita); buscar durante o vídeo atualiza essa coluna e mantém
+   a reprodução. Tela cheia é da janela GTK (F11/botão), não do mpv; `Esc`
+   apenas sai da tela cheia. Janela com decoração normal
+   (fechar/minimizar/maximizar) e abertura maximizada. Miniaturas baixam em
+   segundo plano e atualizam os cartões sem bloquear a lista.
 6. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
 7. **Opcional**: legendas, migração para libmpv/vaapi render API, mais
    categorias/configuração do SponsorBlock.
@@ -150,6 +161,9 @@ Cada fase termina com build limpo, teste manual e commit.
   revogar e criar outra.
 - **Codecs**: a GPU Ivy Bridge acelera só H.264. VP9/AV1 caem em software;
   forçar `avc1` e limitar a 720p é o padrão seguro.
+- **Demora no início**: cada vídeo exige uma extração do `yt-dlp` (~5–6 s
+  típicos, com picos de rede). Não é a API nem as miniaturas. Um cache curto de
+  URLs resolvidas pode reduzir replay/retomada no futuro.
 - **Termos de uso**: extração de stream é uso pessoal; não é o caminho oficial.
 - **mpv ausente**: o diagnóstico avisa; instalar é um pacote.
 - **GTK4 + libadwaita** estão instalados (runtime) e os pacotes de
@@ -181,8 +195,7 @@ Cada fase termina com build limpo, teste manual e commit.
 ## 11. Pendências
 
 - Licença do projeto.
-- Assinar eventos do mpv para refletir fim e falhas na interface.
 - Formato de preferências adicionais (a chave já usa JSON em XDG).
 - Inscrições: RSS dos canais (sem login) é suficiente?
-- Embutir o vídeo no futuro ou manter janela separada do mpv?
+- Cache curto de URLs resolvidas pelo `yt-dlp` para acelerar replay.
 - Atualização automática do yt-dlp ou apenas aviso?

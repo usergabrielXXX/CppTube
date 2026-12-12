@@ -145,7 +145,39 @@ pub fn garantir_mpv_embutido(wid: u64) -> Result<(), Erro> {
         }
     }
 
+    // Ao trocar de janela/wid, um mpv antigo pode sobreviver como órfão e
+    // disputar o socket. Encerra qualquer instância que use o nosso socket.
+    encerrar_mpv_orfaos();
+
     garantir_mpv_com_wid(desejado)
+}
+
+/// Encerra processos `mpv` que ainda usem o socket IPC do RustTube.
+fn encerrar_mpv_orfaos() {
+    let padrao = "rusttube-mpv.sock";
+    let _ = Command::new("pkill")
+        .args(["-f", padrao])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    let limite = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < limite {
+        let vivo = Command::new("pgrep")
+            .args(["-f", padrao])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !vivo {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let _ = fs::remove_file(caminho_socket());
+    let _ = fs::remove_file(caminho_wid());
 }
 
 pub fn mpv_ativo() -> bool {
