@@ -436,5 +436,7 @@ cargo run -- diagnostico
 - Empacotamento: script `scripts/empacotar.sh` gera o `.deb` a partir de
   `Cargo.toml` (versão/arquitetura) e de `target/release/rusttube`.
 - Reinstalação limpa: `dpkg -r rusttube`, validação (`fmt`, `clippy -D warnings`,
-  33 testes, release), empacote e `dpkg -i`. Instalado 0.1.0 a partir da build
-  nova (com `atualizar` e `baixar`).
+  testes, release), empacote e `dpkg -i`. Instalado 0.1.0 a partir da build nova
+  (com `atualizar` e `baixar`).
+- Atualizador: repositório sem releases (HTTP 404) agora conta como "já está
+  atualizado", em vez de erro. Teste unitário novo (34 testes).

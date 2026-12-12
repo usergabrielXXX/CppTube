@@ -14,19 +14,35 @@ pub struct Atualizacao {
 }
 
 pub fn verificar() -> Result<Option<Atualizacao>, Erro> {
-    let corpo = comando::capturar(
+    let bruto = comando::capturar(
         "curl",
         &[
-            "-fsSL",
+            "-sSL",
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
             "User-Agent: RustTube",
+            "-w",
+            "\n__HTTP__%{http_code}",
             API_LATEST,
         ],
     )?;
 
-    let v: Value = serde_json::from_str(&corpo).map_err(|e| Erro::RespostaInvalida {
+    let (corpo, codigo) = separar_resposta(&bruto);
+    let (corpo, codigo) = (corpo.as_str(), codigo.as_str());
+
+    // Repositório sem releases publicadas: não há atualização, não é erro.
+    if codigo == "404" {
+        return Ok(None);
+    }
+    if codigo != "200" {
+        return Err(Erro::RespostaInvalida {
+            programa: "GitHub".to_string(),
+            motivo: format!("HTTP {codigo}"),
+        });
+    }
+
+    let v: Value = serde_json::from_str(corpo).map_err(|e| Erro::RespostaInvalida {
         programa: "GitHub".to_string(),
         motivo: e.to_string(),
     })?;
@@ -84,6 +100,14 @@ pub fn instalar_deb(url: &str) -> Result<(), Erro> {
     Ok(())
 }
 
+/// Separa o corpo JSON do código HTTP gravado por `curl -w`.
+fn separar_resposta(bruto: &str) -> (String, String) {
+    match bruto.rsplit_once("\n__HTTP__") {
+        Some((corpo, codigo)) => (corpo.to_string(), codigo.trim().to_string()),
+        None => (bruto.to_string(), "200".to_string()),
+    }
+}
+
 fn versao_mais_nova(nova: &str, atual: &str) -> bool {
     let parse = |s: &str| {
         s.split('.')
@@ -108,6 +132,18 @@ fn versao_mais_nova(nova: &str, atual: &str) -> bool {
 #[cfg(test)]
 mod testes {
     use super::versao_mais_nova;
+    #[test]
+    fn separa_codigo_http() {
+        assert_eq!(
+            super::separar_resposta("{\"x\":1}\n__HTTP__200"),
+            ("{\"x\":1}".to_string(), "200".to_string())
+        );
+        assert_eq!(
+            super::separar_resposta("sem marcador"),
+            ("sem marcador".to_string(), "200".to_string())
+        );
+    }
+
     #[test]
     fn compara_versoes() {
         assert!(versao_mais_nova("0.2.0", "0.1.0"));
