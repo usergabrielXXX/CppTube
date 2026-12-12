@@ -141,6 +141,8 @@ struct JanelaPrincipal {
     ordem_busca: String,
     duracao_busca: String,
     ao_vivo_busca: bool,
+    chips_box: gtk::Box,
+    fila: Vec<VideoResumo>,
 }
 
 struct Widgets {
@@ -150,6 +152,7 @@ struct Widgets {
     area_video: gtk::DrawingArea,
     revelador_video: gtk::Revealer,
     botao_mais: gtk::Button,
+    chips_box: gtk::Box,
 }
 
 /// Barra de reprodução na base da janela.
@@ -173,7 +176,7 @@ enum Mensagem {
     CarregarTendencias,
     CarregarCategoria {
         rotulo: String,
-        categoria: &'static str,
+        categoria: String,
     },
     Resultados {
         geracao: u64,
@@ -210,6 +213,8 @@ enum Mensagem {
     DefinirFiltroOrdem(String),
     DefinirFiltroDuracao(String),
     DefinirFiltroAoVivo(bool),
+    CategoriasCarregadas(Vec<youtube::CategoriaVideo>),
+    TocarFila,
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -274,6 +279,8 @@ impl SimpleComponent for JanelaPrincipal {
             ordem_busca: "relevance".to_string(),
             duracao_busca: "any".to_string(),
             ao_vivo_busca: false,
+            chips_box: widgets.chips_box,
+            fila: Vec::new(),
         };
 
         let sender_eventos = sender.clone();
@@ -282,6 +289,14 @@ impl SimpleComponent for JanelaPrincipal {
         });
 
         sender.input(Mensagem::CarregarTendencias);
+        let sender_cat = sender.clone();
+        thread::spawn(move || {
+            if youtube::configurada() {
+                if let Ok(cats) = youtube::categorias_video(youtube::REGIAO_PADRAO) {
+                    sender_cat.input(Mensagem::CategoriasCarregadas(cats));
+                }
+            }
+        });
 
         ComponentParts { model, widgets: () }
     }
@@ -355,6 +370,10 @@ impl SimpleComponent for JanelaPrincipal {
                     });
                 }
 
+                // Monta fila com os vídeos seguintes da lista atual.
+                if let Some(pos) = self.videos.iter().position(|v| v.url == url) {
+                    self.fila = self.videos.iter().skip(pos + 1).cloned().collect();
+                }
                 let wid = self.preparar_video_embutido();
 
                 let sender = sender.clone();
@@ -451,6 +470,14 @@ impl SimpleComponent for JanelaPrincipal {
                     self.barra
                         .subtitulo
                         .set_text(&self.texto_subtitulo("fim do vídeo"));
+                    if let Some(proximo) = self.fila.first().cloned() {
+                        self.fila.remove(0);
+                        sender.input(Mensagem::AbrirVideo {
+                            url: proximo.url,
+                            titulo: proximo.titulo,
+                            canal: proximo.canal,
+                        });
+                    }
                 }
                 EventoPlayer::Falha(motivo) => {
                     self.mostrar_erro("Falha na reprodução", &Erro::PlayerIndisponivel { motivo });
@@ -534,11 +561,90 @@ impl SimpleComponent for JanelaPrincipal {
                     self.carregar_busca(t, &sender);
                 }
             }
+            Mensagem::CategoriasCarregadas(categorias) => {
+                self.reconstruir_chips(categorias, &sender);
+            }
+            Mensagem::TocarFila => {
+                if let Some(proximo) = self.fila.first().cloned() {
+                    self.fila.remove(0);
+                    sender.input(Mensagem::AbrirVideo {
+                        url: proximo.url,
+                        titulo: proximo.titulo,
+                        canal: proximo.canal,
+                    });
+                } else {
+                    self.atualizar_estado("Fila vazia.", false);
+                }
+            }
         }
     }
 }
 
 impl JanelaPrincipal {
+    fn reconstruir_chips(
+        &self,
+        categorias: Vec<youtube::CategoriaVideo>,
+        sender: &ComponentSender<Self>,
+    ) {
+        while let Some(filho) = self.chips_box.first_child() {
+            self.chips_box.remove(&filho);
+        }
+        let mut botoes: Vec<gtk::Button> = Vec::new();
+
+        let tudo = gtk::Button::with_label("Tudo");
+        tudo.add_css_class("chip");
+        tudo.add_css_class("chip-ativo");
+        tudo.set_cursor_from_name(Some("pointer"));
+        self.chips_box.append(&tudo);
+        botoes.push(tudo);
+
+        for cat in categorias.into_iter().filter(|c| c.atribuivel).take(18) {
+            let botao = gtk::Button::with_label(&cat.titulo);
+            botao.add_css_class("chip");
+            botao.set_cursor_from_name(Some("pointer"));
+            self.chips_box.append(&botao);
+            // store id in tooltip? not clean. We'll use closure with id.
+            let irmaos = self.chips_box.clone();
+            let sender = sender.clone();
+            let rotulo = cat.titulo.clone();
+            let categoria = cat.id.clone();
+            // connect after collecting buttons; easier by connecting now with weak refs
+            botao.connect_clicked(move |este| {
+                // desativa todos irmãos
+                let mut filho = irmaos.first_child();
+                while let Some(w) = filho {
+                    if let Some(b) = w.downcast_ref::<gtk::Button>() {
+                        b.remove_css_class("chip-ativo");
+                    }
+                    filho = w.next_sibling();
+                }
+                este.add_css_class("chip-ativo");
+                sender.input(Mensagem::CarregarCategoria {
+                    rotulo: rotulo.clone(),
+                    categoria: categoria.clone(),
+                });
+            });
+            botoes.push(botao);
+        }
+
+        // wire "Tudo"
+        let irmaos = self.chips_box.clone();
+        let sender0 = sender.clone();
+        if let Some(primeiro) = botoes.first() {
+            primeiro.connect_clicked(move |este| {
+                let mut filho = irmaos.first_child();
+                while let Some(w) = filho {
+                    if let Some(b) = w.downcast_ref::<gtk::Button>() {
+                        b.remove_css_class("chip-ativo");
+                    }
+                    filho = w.next_sibling();
+                }
+                este.add_css_class("chip-ativo");
+                sender0.input(Mensagem::CarregarTendencias);
+            });
+        }
+    }
+
     fn carregar_tendencias(&mut self, sender: &ComponentSender<Self>) {
         self.consulta = Consulta::Tendencias;
         self.carregar_consulta(false, sender);
@@ -579,13 +685,10 @@ impl JanelaPrincipal {
     fn carregar_categoria(
         &mut self,
         rotulo: String,
-        categoria: &'static str,
+        categoria: String,
         sender: &ComponentSender<Self>,
     ) {
-        self.consulta = Consulta::Categoria {
-            rotulo,
-            categoria: categoria.to_string(),
-        };
+        self.consulta = Consulta::Categoria { rotulo, categoria };
         self.carregar_consulta(false, sender);
     }
 
@@ -1131,6 +1234,11 @@ fn montar_topo(
     let sender_i = sender.clone();
     inscricoes.connect_clicked(move |_| sender_i.input(Mensagem::MostrarInscricoes));
 
+    let fila_btn = gtk::Button::with_label("Tocar próximo da fila");
+    fila_btn.add_css_class("flat");
+    let sender_f = sender.clone();
+    fila_btn.connect_clicked(move |_| sender_f.input(Mensagem::TocarFila));
+
     let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
     sponsor.set_active(
         biblioteca::carregar_preferencias()
@@ -1158,6 +1266,7 @@ fn montar_topo(
     menu_caixa.append(&atualizar);
     menu_caixa.append(&historico);
     menu_caixa.append(&inscricoes);
+    menu_caixa.append(&fila_btn);
     menu_caixa.append(&sponsor);
     menu_caixa.append(&dica);
     menu_caixa.append(&sair);
@@ -1190,7 +1299,8 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     let principal = gtk::Box::new(gtk::Orientation::Vertical, 0);
     principal.set_hexpand(true);
 
-    principal.append(&montar_chips(sender));
+    let (chips_scroll, chips_box) = montar_chips(sender);
+    principal.append(&chips_scroll);
     principal.append(&montar_filtros(sender));
 
     let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1256,6 +1366,7 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
             area_video,
             revelador_video,
             botao_mais,
+            chips_box,
         },
     )
 }
@@ -1313,7 +1424,7 @@ fn montar_filtros(sender: &ComponentSender<JanelaPrincipal>) -> gtk::Box {
     caixa
 }
 
-fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> gtk::ScrolledWindow {
+fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::ScrolledWindow, gtk::Box) {
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     chips.add_css_class("chips");
     chips.set_valign(gtk::Align::Center);
@@ -1347,7 +1458,7 @@ fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> gtk::ScrolledWindo
             if let Some(categoria) = categoria {
                 sender.input(Mensagem::CarregarCategoria {
                     rotulo: rotulo.to_string(),
-                    categoria,
+                    categoria: categoria.to_string(),
                 });
             } else if let Some(termo) = termo {
                 sender.input(Mensagem::Buscar(termo.to_string()));
@@ -1362,7 +1473,7 @@ fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> gtk::ScrolledWindo
     rolagem.set_height_request(56);
     rolagem.set_child(Some(&chips));
 
-    rolagem
+    (rolagem, chips)
 }
 
 fn montar_area_video() -> (gtk::Revealer, gtk::DrawingArea) {

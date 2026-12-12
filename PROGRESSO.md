@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 20:28 -04
+> **Última atualização:** 2026-12-11 20:47 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -302,6 +302,19 @@
 - GUI: barra de filtros (ordem, duração, ao vivo) para buscas via API.
 - Busca com filtros usa `youtube::buscar_avancado` (sem `pageToken` por enquanto);
   busca normal mantém paginação. 
+
+### 2026-12-11 20:47 -04 — categorias dinâmicas, fila e continuidade
+
+- GUI: chips de categoria carregados da API (`videoCategories.list`) com
+  fallback para os chips fixos no arranque.
+- Fila básica: ao clicar num vídeo, os próximos resultados entram na fila;
+  botão “Tocar próximo da fila” no menu e avanço automático ao fim.
+- Busca aceita URL de canal (`/channel/UC...`) ou feed RSS para cadastrar
+  inscrição rápida.
+- Mantidos: histórico, inscrições RSS, preferências de volume/SponsorBlock,
+  paginação/carregar mais e filtros de busca.
+- Pendente: página dedicada de canal/uploads, remoção/gestão de inscrições na
+  UI, restaurar posição de rolagem e preferências de região/idioma. 
 
 ## Próximos passos
 
