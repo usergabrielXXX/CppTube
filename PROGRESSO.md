@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 20:08 -04
+> **Última atualização:** 2026-12-11 20:28 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -296,6 +296,12 @@
   (volume e SponsorBlock).
 - Interface carrega preferências na inicialização e salva ao mudar volume/mudo
   ou alternar SponsorBlock.
+
+### 2026-12-11 20:28 -04 — filtros de busca
+
+- GUI: barra de filtros (ordem, duração, ao vivo) para buscas via API.
+- Busca com filtros usa `youtube::buscar_avancado` (sem `pageToken` por enquanto);
+  busca normal mantém paginação. 
 
 ## Próximos passos
 

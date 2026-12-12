@@ -138,6 +138,9 @@ struct JanelaPrincipal {
     botao_mais: gtk::Button,
     /// Evita disparar várias cargas por rolagem.
     carregando_mais: bool,
+    ordem_busca: String,
+    duracao_busca: String,
+    ao_vivo_busca: bool,
 }
 
 struct Widgets {
@@ -204,6 +207,9 @@ enum Mensagem {
     AlternarSponsorBlock,
     MostrarHistorico,
     MostrarInscricoes,
+    DefinirFiltroOrdem(String),
+    DefinirFiltroDuracao(String),
+    DefinirFiltroAoVivo(bool),
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -265,6 +271,9 @@ impl SimpleComponent for JanelaPrincipal {
             videos: Vec::new(),
             botao_mais: widgets.botao_mais,
             carregando_mais: false,
+            ordem_busca: "relevance".to_string(),
+            duracao_busca: "any".to_string(),
+            ao_vivo_busca: false,
         };
 
         let sender_eventos = sender.clone();
@@ -504,6 +513,27 @@ impl SimpleComponent for JanelaPrincipal {
                     });
                 });
             }
+            Mensagem::DefinirFiltroOrdem(v) => {
+                self.ordem_busca = v;
+                if let Consulta::Busca(t) = &self.consulta.clone() {
+                    let t = t.clone();
+                    self.carregar_busca(t, &sender);
+                }
+            }
+            Mensagem::DefinirFiltroDuracao(v) => {
+                self.duracao_busca = v;
+                if let Consulta::Busca(t) = &self.consulta.clone() {
+                    let t = t.clone();
+                    self.carregar_busca(t, &sender);
+                }
+            }
+            Mensagem::DefinirFiltroAoVivo(v) => {
+                self.ao_vivo_busca = v;
+                if let Consulta::Busca(t) = &self.consulta.clone() {
+                    let t = t.clone();
+                    self.carregar_busca(t, &sender);
+                }
+            }
         }
     }
 }
@@ -601,6 +631,9 @@ impl JanelaPrincipal {
         );
 
         let sender = sender.clone();
+        let ordem = self.ordem_busca.clone();
+        let duracao = self.duracao_busca.clone();
+        let ao_vivo = self.ao_vivo_busca;
         thread::spawn(move || {
             let resultado = match consulta {
                 Consulta::Tendencias => youtube::em_alta_pagina(
@@ -620,14 +653,38 @@ impl JanelaPrincipal {
                 Consulta::Busca(termo) => {
                     // Busca usa API com paginação; fallback yt-dlp só na primeira página.
                     if youtube::configurada() {
-                        match youtube::buscar_pagina(
-                            &termo,
-                            fonte::LIMITE_INTERFACE,
-                            pagina.as_deref(),
-                        ) {
-                            Ok(p) => Ok((p.videos, p.proxima_pagina)),
+                        let usar_filtros = ordem != "relevance" || duracao != "any" || ao_vivo;
+                        let r = if usar_filtros {
+                            youtube::buscar_avancado(&youtube::BuscaAvancada {
+                                termo: termo.clone(),
+                                limite: fonte::LIMITE_INTERFACE,
+                                regiao: Some(youtube::REGIAO_PADRAO.to_string()),
+                                ordem: Some(ordem.clone()),
+                                duracao: if duracao == "any" {
+                                    None
+                                } else {
+                                    Some(duracao.clone())
+                                },
+                                evento_ao_vivo: if ao_vivo {
+                                    Some("live".to_string())
+                                } else {
+                                    None
+                                },
+                                ..Default::default()
+                            })
+                            .map(|v| (v, None))
+                        } else {
+                            youtube::buscar_pagina(
+                                &termo,
+                                fonte::LIMITE_INTERFACE,
+                                pagina.as_deref(),
+                            )
+                            .map(|p| (p.videos, p.proxima_pagina))
+                        };
+                        match r {
+                            Ok(v) => Ok(v),
                             Err(erro) => {
-                                if pagina.is_none() {
+                                if pagina.is_none() && !usar_filtros {
                                     eprintln!("aviso: API do YouTube indisponível ({erro}); usando yt-dlp");
                                     ytdlp::buscar(&termo, fonte::LIMITE_INTERFACE)
                                         .map(|v| (v, None))
@@ -1134,6 +1191,7 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     principal.set_hexpand(true);
 
     principal.append(&montar_chips(sender));
+    principal.append(&montar_filtros(sender));
 
     let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);
     conteudo.add_css_class("conteudo");
@@ -1200,6 +1258,59 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
             botao_mais,
         },
     )
+}
+
+fn montar_filtros(sender: &ComponentSender<JanelaPrincipal>) -> gtk::Box {
+    let caixa = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    caixa.add_css_class("chips");
+    caixa.set_margin_start(16);
+    caixa.set_margin_end(16);
+
+    let rotulo = gtk::Label::new(Some("Filtros:"));
+    rotulo.add_css_class("meta");
+    caixa.append(&rotulo);
+
+    let ordem = gtk::DropDown::from_strings(&["Relevância", "Data", "Visualizações", "Avaliação"]);
+    ordem.set_selected(0);
+    let s = sender.clone();
+    ordem.connect_selected_notify(move |d| {
+        let v = match d.selected() {
+            1 => "date",
+            2 => "viewCount",
+            3 => "rating",
+            _ => "relevance",
+        };
+        s.input(Mensagem::DefinirFiltroOrdem(v.to_string()));
+    });
+    caixa.append(&ordem);
+
+    let duracao = gtk::DropDown::from_strings(&[
+        "Qualquer duração",
+        "Curta (<4 min)",
+        "Média (4-20)",
+        "Longa (>20)",
+    ]);
+    duracao.set_selected(0);
+    let s = sender.clone();
+    duracao.connect_selected_notify(move |d| {
+        let v = match d.selected() {
+            1 => "short",
+            2 => "medium",
+            3 => "long",
+            _ => "any",
+        };
+        s.input(Mensagem::DefinirFiltroDuracao(v.to_string()));
+    });
+    caixa.append(&duracao);
+
+    let ao_vivo = gtk::CheckButton::with_label("Ao vivo");
+    let s = sender.clone();
+    ao_vivo.connect_toggled(move |c| {
+        s.input(Mensagem::DefinirFiltroAoVivo(c.is_active()));
+    });
+    caixa.append(&ao_vivo);
+
+    caixa
 }
 
 fn montar_chips(sender: &ComponentSender<JanelaPrincipal>) -> gtk::ScrolledWindow {
