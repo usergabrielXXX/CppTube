@@ -39,31 +39,41 @@ janela em X11. Sem WebEngine, sem Electron e sem login Google.
 | --- |
 | ![Menu do usuário](docs/screenshots/menu_usuario.png) |
 
-## Dependências para compilar
+## Tutorial rápido (compilar e rodar)
 
-- Rust recente (edition 2021).
-- GTK4 e libadwaita de desenvolvimento.
-- `mpv`, `curl` e `yt-dlp` atualizado.
-- Uma chave da **YouTube Data API v3**.
+### 1) Instalar dependências do sistema
 
 No Debian/Ubuntu/Linux Mint:
 
 ```sh
-sudo apt install libgtk-4-dev libadwaita-1-dev mpv curl yt-dlp
+sudo apt update
+sudo apt install -y git curl build-essential pkg-config libgtk-4-dev libadwaita-1-dev mpv yt-dlp
 ```
 
-O projeto usa as features `libadwaita` e `gnome_46` do Relm4 (GTK 4.14 /
-libadwaita 1.5). Prefira um `yt-dlp` recente (binário oficial ou `pipx`), pois
-o do apt costuma ficar desatualizado.
+> Dica: prefira um `yt-dlp` recente (binário oficial ou `pipx`), pois a versão
+> do repositório pode ficar desatualizada.
 
-## Configurar a chave da API
+### 2) Instalar o Rust (se ainda não tiver)
 
-Crie a chave no Google Cloud, ative a **YouTube Data API v3** e restrinja a
-chave a essa API. Guarde-a **fora do repositório**:
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+```
+
+### 3) Baixar o projeto
+
+```sh
+git clone https://github.com/usergabrielXXX/RustTube.git
+cd RustTube
+```
+
+### 4) Configurar a chave da YouTube Data API v3
+
+Crie uma chave no Google Cloud, ative a **YouTube Data API v3** e restrinja a
+chave a essa API. Depois salve localmente (fora do Git):
 
 ```sh
 mkdir -p ~/.config/rusttube
-umask 077
 cat > ~/.config/rusttube/config.json <<'JSON'
 {
   "youtube_api_key": "SUA_CHAVE_AQUI"
@@ -72,13 +82,36 @@ JSON
 chmod 600 ~/.config/rusttube/config.json
 ```
 
-Também é possível usar a variável `RUSTTUBE_YOUTUBE_API_KEY` (prioridade sobre
-o arquivo). O RustTube nunca coloca a chave na URL, na linha de comando ou nos
-logs: as chamadas usam `curl` com o cabeçalho `X-Goog-Api-Key` enviado pela
-entrada padrão.
+Também funciona com variável de ambiente (tem prioridade):
 
-**Nunca faça commit da chave.** O `config.json` fica fora da árvore do projeto.
-O diagnóstico mostra apenas se a chave existe, nunca o valor.
+```sh
+export RUSTTUBE_YOUTUBE_API_KEY="SUA_CHAVE_AQUI"
+```
+
+**Nunca faça commit da chave.** O diagnóstico mostra apenas se a chave existe.
+
+### 5) Compilar e abrir
+
+```sh
+cargo run -- interface
+```
+
+Para gerar um binário otimizado:
+
+```sh
+cargo build --release
+./target/release/rusttube interface
+```
+
+### Comandos úteis
+
+```sh
+cargo run -- diagnostico      # verifica yt-dlp, mpv, curl, API e caminhos
+cargo run -- tendencias 12    # lista tendências
+cargo run -- buscar "linux"   # busca vídeos
+cargo run -- tocar "https://www.youtube.com/watch?v=VIDEO_ID"
+cargo run -- baixar "https://www.youtube.com/watch?v=VIDEO_ID"  # ~/Vídeos/RustTube
+```
 
 ### Cota da API
 
@@ -93,55 +126,8 @@ A cota padrão é de **10.000 unidades por dia**:
 | `search.list` | busca por termo | 100 |
 
 Uma busca custa até **101 unidades** (busca + detalhes). Quando a API falha
-(cota, rede ou chave), a busca imprime um aviso e cai para o `yt-dlp`.
-Tendências/categorias dependem da API.
-
-## Compilar e executar
-
-Para desenvolvimento, use `cargo run` (não é necessário instalar o `.deb`):
-
-```sh
-# interface gráfica
-cargo run -- interface
-
-# diagnóstico do ambiente
-cargo run -- diagnostico
-
-# tendências (1 a 50)
-cargo run -- tendencias 12
-
-# busca (API; fallback para yt-dlp)
-cargo run -- buscar "linux"
-
-# tocar uma URL (mpv)
-cargo run -- tocar "https://www.youtube.com/watch?v=VIDEO_ID"
-
-# controles do player em execução
-cargo run -- status
-cargo run -- pausar
-cargo run -- continuar
-cargo run -- alternar-pausa
-cargo run -- avancar 10
-cargo run -- voltar 10
-cargo run -- volume 80
-cargo run -- parar
-cargo run -- sair
-
-# download sob demanda (~/Vídeos/RustTube)
-cargo run -- baixar "https://www.youtube.com/watch?v=VIDEO_ID"
-
-# verificar atualização
-cargo run -- atualizar
-```
-
-Build release:
-
-```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-cargo build --release
-```
+(cota, rede ou chave), a busca cai para o `yt-dlp`; tendências/categorias
+dependem da API.
 
 ## Como usar a interface
 
@@ -214,7 +200,7 @@ scripts/           empacotamento .deb
 
 - [`PROCESSO.md`](PROCESSO.md): escopo, decisões, fases e riscos.
 - [`PROGRESSO.md`](PROGRESSO.md): diário de bordo com data, hora e fuso.
-- [`docs/FULL-CLIENT.md`](docs/FULL-CLIENT.md): plano antigo (C++/Qt), arquivado.
+- [`docs/FULL-CLIENT.md`](docs/FULL-CLIENT.md): planejamento inicial arquivado.
 
 ## Licença
 
