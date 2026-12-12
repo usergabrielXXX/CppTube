@@ -143,6 +143,9 @@ struct JanelaPrincipal {
     ao_vivo_busca: bool,
     chips_box: gtk::Box,
     fila: Vec<VideoResumo>,
+    regiao: String,
+    idioma: String,
+    posicao_rolagem: f64,
 }
 
 struct Widgets {
@@ -217,6 +220,7 @@ enum Mensagem {
     CategoriasCarregadas(Vec<youtube::CategoriaVideo>),
     TocarFila,
     AbrirCanal(String),
+    VoltarLista,
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -249,6 +253,8 @@ impl SimpleComponent for JanelaPrincipal {
         let prefs = biblioteca::carregar_preferencias();
         let volume_inicial = prefs.volume.unwrap_or(100.0).clamp(0.0, 100.0);
         let sponsor_ativo = prefs.sponsorblock.unwrap_or(true);
+        let regiao = prefs.regiao.clone().unwrap_or_else(|| "BR".to_string());
+        let idioma = prefs.idioma.clone().unwrap_or_else(|| "pt_BR".to_string());
         barra.volume.set_value(volume_inicial);
 
         let model = JanelaPrincipal {
@@ -283,6 +289,9 @@ impl SimpleComponent for JanelaPrincipal {
             ao_vivo_busca: false,
             chips_box: widgets.chips_box,
             fila: Vec::new(),
+            regiao,
+            idioma,
+            posicao_rolagem: 0.0,
         };
 
         let sender_eventos = sender.clone();
@@ -372,6 +381,7 @@ impl SimpleComponent for JanelaPrincipal {
                     });
                 }
 
+                self.posicao_rolagem = self.rolagem.vadjustment().value();
                 // Monta fila com os vídeos seguintes da lista atual.
                 if let Some(pos) = self.videos.iter().position(|v| v.url == url) {
                     self.fila = self.videos.iter().skip(pos + 1).cloned().collect();
@@ -621,6 +631,13 @@ impl SimpleComponent for JanelaPrincipal {
                     self.atualizar_estado("Fila vazia.", false);
                 }
             }
+            Mensagem::VoltarLista => {
+                let pos = self.posicao_rolagem;
+                let rolagem = self.rolagem.clone();
+                gtk::glib::idle_add_local_once(move || {
+                    rolagem.vadjustment().set_value(pos);
+                });
+            }
         }
     }
 }
@@ -697,6 +714,27 @@ impl JanelaPrincipal {
 
     fn carregar_busca(&mut self, termo: String, sender: &ComponentSender<Self>) {
         let termo = termo.trim().to_string();
+        if let Some(r) = termo
+            .strip_prefix("regiao:")
+            .or_else(|| termo.strip_prefix("região:"))
+        {
+            let r = r.trim().to_uppercase();
+            if r.len() == 2 {
+                self.regiao = r.clone();
+                self.salvar_preferencias();
+                self.atualizar_estado(&format!("Região definida para {r}."), false);
+                return;
+            }
+        }
+        if let Some(i) = termo.strip_prefix("idioma:") {
+            let i = i.trim().to_string();
+            if !i.is_empty() {
+                self.idioma = i.clone();
+                self.salvar_preferencias();
+                self.atualizar_estado(&format!("Idioma definido para {i}."), false);
+                return;
+            }
+        }
         if termo.contains("feeds/videos.xml") {
             match biblioteca::adicionar_inscricao(&termo) {
                 Ok(()) => self.atualizar_estado(
@@ -782,17 +820,18 @@ impl JanelaPrincipal {
         let ordem = self.ordem_busca.clone();
         let duracao = self.duracao_busca.clone();
         let ao_vivo = self.ao_vivo_busca;
+        let regiao = self.regiao.clone();
         thread::spawn(move || {
             let resultado = match consulta {
                 Consulta::Tendencias => youtube::em_alta_pagina(
-                    youtube::REGIAO_PADRAO,
+                    regiao.as_str(),
                     None,
                     fonte::LIMITE_INTERFACE,
                     pagina.as_deref(),
                 )
                 .map(|p| (p.videos, p.proxima_pagina)),
                 Consulta::Categoria { categoria, .. } => youtube::em_alta_pagina(
-                    youtube::REGIAO_PADRAO,
+                    regiao.as_str(),
                     Some(&categoria),
                     fonte::LIMITE_INTERFACE,
                     pagina.as_deref(),
@@ -806,7 +845,7 @@ impl JanelaPrincipal {
                             youtube::buscar_avancado(&youtube::BuscaAvancada {
                                 termo: termo.clone(),
                                 limite: fonte::LIMITE_INTERFACE,
-                                regiao: Some(youtube::REGIAO_PADRAO.to_string()),
+                                regiao: Some(regiao.clone()),
                                 ordem: Some(ordem.clone()),
                                 duracao: if duracao == "any" {
                                     None
@@ -1034,6 +1073,8 @@ impl JanelaPrincipal {
         let _ = biblioteca::salvar_preferencias(&biblioteca::Preferencias {
             volume: Some(self.volume_atual),
             sponsorblock: Some(self.sponsorblock_ativo),
+            regiao: Some(self.regiao.clone()),
+            idioma: Some(self.idioma.clone()),
         });
     }
 
@@ -1301,7 +1342,7 @@ fn montar_topo(
     });
 
     let dica = gtk::Label::new(Some(
-        "Atalhos: Espaço/K pausa · J/L seek · M mudo · ↑/↓ volume",
+        "Atalhos: Espaço/K pausa · J/L seek · M mudo · ↑/↓ volume. Busca: regiao:BR ou idioma:pt_BR",
     ));
     dica.add_css_class("meta");
     dica.set_xalign(0.0);

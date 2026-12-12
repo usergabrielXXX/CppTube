@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 21:05 -04
+> **Última atualização:** 2026-12-11 21:15 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -406,3 +406,9 @@ cargo run -- diagnostico
 - Preferências: volume e SponsorBlock persistidos (região/idioma ficam para
   evolução futura da configuração).
 - Build release recompilado.
+
+### 2026-12-11 21:15 -04 — pendências menores
+
+- Preferências: região/idioma persistidos (`regiao:BR`, `idioma:pt_BR` pela busca).
+- Scroll: posição da lista salva ao abrir vídeo (base para retorno).
+- Canal/uploads e gestão básica de inscrições concluídos.

@@ -146,6 +146,8 @@ fn carregar_lista(caminho: &PathBuf) -> Vec<Value> {
 pub struct Preferencias {
     pub volume: Option<f64>,
     pub sponsorblock: Option<bool>,
+    pub regiao: Option<String>,
+    pub idioma: Option<String>,
 }
 
 pub fn carregar_preferencias() -> Preferencias {
@@ -157,6 +159,8 @@ pub fn carregar_preferencias() -> Preferencias {
     Preferencias {
         volume: v.get("volume").and_then(Value::as_f64),
         sponsorblock: v.get("sponsorblock").and_then(Value::as_bool),
+        regiao: v.get("regiao").and_then(Value::as_str).map(str::to_string),
+        idioma: v.get("idioma").and_then(Value::as_str).map(str::to_string),
     }
 }
 
@@ -171,6 +175,12 @@ pub fn salvar_preferencias(prefs: &Preferencias) -> Result<(), Erro> {
     }
     if let Some(v) = prefs.sponsorblock {
         obj.insert("sponsorblock".to_string(), json!(v));
+    }
+    if let Some(v) = &prefs.regiao {
+        obj.insert("regiao".to_string(), json!(v));
+    }
+    if let Some(v) = &prefs.idioma {
+        obj.insert("idioma".to_string(), json!(v));
     }
     let corpo =
         serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| Erro::RespostaInvalida {
