@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 00:00 -04
+> **Última atualização:** 2026-12-12 03:54 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -428,3 +428,13 @@ cargo run -- diagnostico
 - Item 2 (pendente/risco): embed real compatível com compositor requer libmpv;
   o embed X11 foi mantido fora por segurança.
 - Validação: `cargo fmt`, `cargo test` (33), `cargo build --release`.
+
+### 2026-12-12 03:54 -04 — reinstalação limpa
+
+- Menu: botão "Voltar à posição da lista" religado (mensagem `VoltarLista`
+  deixou de ser código morto).
+- Empacotamento: script `scripts/empacotar.sh` gera o `.deb` a partir de
+  `Cargo.toml` (versão/arquitetura) e de `target/release/rusttube`.
+- Reinstalação limpa: `dpkg -r rusttube`, validação (`fmt`, `clippy -D warnings`,
+  33 testes, release), empacote e `dpkg -i`. Instalado 0.1.0 a partir da build
+  nova (com `atualizar` e `baixar`).

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Gera o pacote .deb do RustTube em dist/.
+# Uso: scripts/empacotar.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+VER=$(grep '^version' Cargo.toml | head -1 | cut -d'"' -f2)
+ARCH=$(dpkg --print-architecture)
+PKGDIR=$(mktemp -d "/tmp/rusttube_${VER}_${ARCH}.XXXXXX")
+trap 'rm -rf "$PKGDIR"' EXIT
+
+mkdir -p "$PKGDIR/DEBIAN" "$PKGDIR/usr/bin" \
+         "$PKGDIR/usr/share/applications" "$PKGDIR/usr/share/doc/rusttube"
+
+install -m 755 target/release/rusttube "$PKGDIR/usr/bin/rusttube"
+install -m 644 README.md LICENSE "$PKGDIR/usr/share/doc/rusttube/"
+
+cat > "$PKGDIR/usr/share/applications/rusttube.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=RustTube
+Comment=Player de YouTube leve
+Exec=rusttube interface
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupNotify=true
+DESK
+
+cat > "$PKGDIR/DEBIAN/control" <<CTRL
+Package: rusttube
+Version: ${VER}
+Section: video
+Priority: optional
+Architecture: ${ARCH}
+Depends: libgtk-4-1 (>= 4.10), libadwaita-1-0 (>= 1.4), mpv, curl
+Recommends: yt-dlp
+Maintainer: Gabriel <gabriel@local>
+Description: Player de YouTube leve para Linux
+ Cliente leve de YouTube em Rust com GTK4/libadwaita, mpv e yt-dlp.
+CTRL
+
+mkdir -p dist
+dpkg-deb --build "$PKGDIR" "dist/rusttube_${VER}_${ARCH}.deb"
+ls -lh "dist/rusttube_${VER}_${ARCH}.deb"

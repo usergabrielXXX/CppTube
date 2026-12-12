@@ -1371,6 +1371,11 @@ fn montar_topo(
     let sender_u = sender.clone();
     atualizar_app.connect_clicked(move |_| sender_u.input(Mensagem::BuscarAtualizacao));
 
+    let voltar_lista = gtk::Button::with_label("Voltar à posição da lista");
+    voltar_lista.add_css_class("flat");
+    let sender_vl = sender.clone();
+    voltar_lista.connect_clicked(move |_| sender_vl.input(Mensagem::VoltarLista));
+
     let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
     sponsor.set_active(
         biblioteca::carregar_preferencias()
@@ -1401,6 +1406,7 @@ fn montar_topo(
     menu_caixa.append(&gerenciar);
     menu_caixa.append(&fila_btn);
     menu_caixa.append(&atualizar_app);
+    menu_caixa.append(&voltar_lista);
     menu_caixa.append(&sponsor);
     menu_caixa.append(&dica);
     menu_caixa.append(&sair);
