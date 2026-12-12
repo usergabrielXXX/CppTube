@@ -1,9 +1,7 @@
-use serde_json::Value;
-
 use crate::{comando, erro::Erro};
 
 const REPO: &str = "usergabrielXXX/RustTube";
-const API_LATEST: &str = "https://api.github.com/repos/usergabrielXXX/RustTube/releases/latest";
+const LATEST_URL: &str = "https://github.com/usergabrielXXX/RustTube/releases/latest";
 
 #[derive(Debug, Clone)]
 pub struct Atualizacao {
@@ -14,75 +12,50 @@ pub struct Atualizacao {
 }
 
 pub fn verificar() -> Result<Option<Atualizacao>, Erro> {
+    // Usa o redirecionamento da página de release (não depende da API e
+    // evita limite de taxa do GitHub).
     let bruto = comando::capturar(
         "curl",
         &[
-            "-sSL",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: RustTube",
+            "-sS",
+            "-o",
+            "/dev/null",
+            "-I",
             "-w",
-            "\n__HTTP__%{http_code}",
-            API_LATEST,
+            "%{http_code}\n%{redirect_url}",
+            LATEST_URL,
         ],
     )?;
 
-    let (corpo, codigo) = separar_resposta(&bruto);
-    let (corpo, codigo) = (corpo.as_str(), codigo.as_str());
+    let mut linhas = bruto.lines();
+    let codigo = linhas.next().unwrap_or_default().trim();
+    let location = linhas.next().unwrap_or_default().trim();
 
-    // Repositório sem releases publicadas: não há atualização, não é erro.
     if codigo == "404" {
         return Ok(None);
     }
-    if codigo != "200" {
+    if codigo != "200" && codigo != "301" && codigo != "302" {
         return Err(Erro::RespostaInvalida {
             programa: "GitHub".to_string(),
             motivo: format!("HTTP {codigo}"),
         });
     }
 
-    let v: Value = serde_json::from_str(corpo).map_err(|e| Erro::RespostaInvalida {
-        programa: "GitHub".to_string(),
-        motivo: e.to_string(),
-    })?;
-
-    let tag = v
-        .get("tag_name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .trim_start_matches('v')
-        .to_string();
-    if tag.is_empty() {
-        return Ok(None);
-    }
+    // Sem release publicada o GitHub redireciona para /releases (sem tag).
+    let tag = match location.rsplit("/tag/").nth(1) {
+        Some(tag) if !tag.trim().is_empty() => tag.trim().trim_start_matches('v').to_string(),
+        _ => return Ok(None),
+    };
 
     let atual = env!("CARGO_PKG_VERSION").to_string();
     if !versao_mais_nova(&tag, &atual) {
         return Ok(None);
     }
 
-    let url = v
-        .get("html_url")
-        .and_then(Value::as_str)
-        .unwrap_or(&format!("https://github.com/{REPO}/releases/latest"))
-        .to_string();
-
-    let asset_deb = v
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|assets| {
-            assets.iter().find_map(|a| {
-                let nome = a.get("name").and_then(Value::as_str).unwrap_or("");
-                let url = a.get("browser_download_url").and_then(Value::as_str)?;
-                if nome.ends_with(".deb") {
-                    Some(url.to_string())
-                } else {
-                    None
-                }
-            })
-        });
+    let url = format!("https://github.com/{REPO}/releases/tag/v{tag}");
+    let asset_deb = Some(format!(
+        "https://github.com/{REPO}/releases/download/v{tag}/rusttube_{tag}_amd64.deb"
+    ));
 
     Ok(Some(Atualizacao {
         versao_atual: atual,
@@ -98,14 +71,6 @@ pub fn instalar_deb(url: &str) -> Result<(), Erro> {
     // pkexec atualiza sem desinstalar manualmente.
     comando::capturar("pkexec", &["dpkg", "-i", &destino])?;
     Ok(())
-}
-
-/// Separa o corpo JSON do código HTTP gravado por `curl -w`.
-fn separar_resposta(bruto: &str) -> (String, String) {
-    match bruto.rsplit_once("\n__HTTP__") {
-        Some((corpo, codigo)) => (corpo.to_string(), codigo.trim().to_string()),
-        None => (bruto.to_string(), "200".to_string()),
-    }
 }
 
 fn versao_mais_nova(nova: &str, atual: &str) -> bool {
@@ -132,17 +97,6 @@ fn versao_mais_nova(nova: &str, atual: &str) -> bool {
 #[cfg(test)]
 mod testes {
     use super::versao_mais_nova;
-    #[test]
-    fn separa_codigo_http() {
-        assert_eq!(
-            super::separar_resposta("{\"x\":1}\n__HTTP__200"),
-            ("{\"x\":1}".to_string(), "200".to_string())
-        );
-        assert_eq!(
-            super::separar_resposta("sem marcador"),
-            ("sem marcador".to_string(), "200".to_string())
-        );
-    }
 
     #[test]
     fn compara_versoes() {

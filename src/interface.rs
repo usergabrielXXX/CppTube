@@ -159,7 +159,7 @@ enum Mensagem {
     AbrirCanal(String),
     VoltarLista,
     BuscarAtualizacao,
-    ResultadoAtualizacao(Result<Option<String>, String>),
+    ResultadoAtualizacao(Result<Option<String>, Erro>),
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -660,11 +660,11 @@ impl SimpleComponent for JanelaPrincipal {
                 thread::spawn(move || {
                     let r = match atualizacao::verificar() {
                         Ok(Some(a)) => Ok(Some(format!(
-                            "Nova versão {} disponível: {}",
-                            a.versao_nova, a.url
+                            "Nova versão {} disponível ({}): {}",
+                            a.versao_nova, a.versao_atual, a.url
                         ))),
                         Ok(None) => Ok(None),
-                        Err(e) => Err(e.to_string()),
+                        Err(e) => Err(e),
                     };
                     sender.input(Mensagem::ResultadoAtualizacao(r));
                 });
@@ -678,7 +678,7 @@ impl SimpleComponent for JanelaPrincipal {
                     &format!("RustTube {} já está atualizado.", env!("CARGO_PKG_VERSION")),
                     false,
                 ),
-                Err(e) => self.mostrar_erro("Atualização", &Erro::PlayerIndisponivel { motivo: e }),
+                Err(e) => self.mostrar_erro("Atualização", &e),
             },
         }
     }
