@@ -62,6 +62,29 @@ fn normalizar_chave(chave: &str) -> Option<String> {
     }
 }
 
+/// Opções extras repassadas ao yt-dlp pelo mpv (`--ytdl-raw-options`).
+///
+/// Exemplo no config.json:
+/// { "ytdlp_raw_options": "cookies-from-browser=firefox" }
+pub fn ytdlp_raw_options() -> Option<String> {
+    if let Ok(valor) = std::env::var("RUSTTUBE_YTDLP_RAW_OPTIONS") {
+        let valor = valor.trim();
+        if !valor.is_empty() {
+            return Some(valor.to_string());
+        }
+    }
+
+    let texto = fs::read_to_string(caminho_configuracao()).ok()?;
+    let configuracao: Value = serde_json::from_str(&texto).ok()?;
+    let valor = configuracao.get("ytdlp_raw_options")?.as_str()?;
+    let valor = valor.trim();
+    if valor.is_empty() {
+        None
+    } else {
+        Some(valor.to_string())
+    }
+}
+
 /// Verifica se o arquivo de configuração está legível só pelo dono.
 ///
 /// Usado pelo diagnóstico; não impede o funcionamento, apenas avisa.

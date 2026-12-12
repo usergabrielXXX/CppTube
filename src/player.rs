@@ -255,7 +255,13 @@ fn garantir_mpv_com_wid(wid: Option<u64>) -> Result<(), Erro> {
         .arg(format!("--input-ipc-server={}", socket.display()))
         .arg("--hwdec=vaapi")
         .arg("--vo=gpu")
-        .arg(format!("--ytdl-format={FORMATO_YTDLP}"))
+        .arg(format!("--ytdl-format={FORMATO_YTDLP}"));
+
+    if let Some(opcoes) = crate::configuracao::ytdlp_raw_options() {
+        comando_mpv.arg(format!("--ytdl-raw-options={opcoes}"));
+    }
+
+    comando_mpv
         .arg("--cache=yes")
         .arg("--cache-on-disk=no")
         .arg("--demuxer-readahead-secs=30")
