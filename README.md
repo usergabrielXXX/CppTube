@@ -1,5 +1,7 @@
 # RustTube
 
+> **Aviso:** projeto em fase inicial. Ainda há bugs e muitas coisas para fazer/melhorar.
+
 Player de YouTube leve para **Linux**, escrito em **Rust** com **GTK4 +
 libadwaita via Relm4**. Tendências, busca e metadados vêm da **YouTube Data API
 v3**; quando a API falha ou a cota acaba, a busca cai automaticamente para o
