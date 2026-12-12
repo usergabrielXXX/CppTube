@@ -7,7 +7,7 @@
 > **Última atualização:** 2026-12-12 05:11 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
-> **Último commit de código:** `3066e0f` (layout de assistir + tela cheia)
+> **Último commit de código:** `d1d5131` (layout de assistir + tela cheia)
 
 ## Estado em uma olhada
 
