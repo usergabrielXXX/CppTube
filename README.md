@@ -3,49 +3,69 @@
 Player de YouTube leve para **Linux**, escrito em **Rust** com **GTK4 +
 libadwaita via Relm4**. Tendências, busca e metadados vêm da **YouTube Data API
 v3**; quando a API falha ou a cota acaba, a busca cai automaticamente para o
-**yt-dlp**. A reprodução fica com o **mpv**, por streaming e com VA-API. Sem
-WebEngine, sem Electron e sem login Google no MVP.
+**yt-dlp**. A reprodução usa o **mpv** por streaming (VA-API), embutido na
+janela em X11. Sem WebEngine, sem Electron e sem login Google.
 
-> **Status:** Parte 4 concluída — a interface mostra tendências reais, busca,
-> filtros por categoria, miniaturas em cache e abre o vídeo no `mpv` com um
-> clique. Os controles do player continuam disponíveis pela CLI.
+> **Status:** aplicativo funcional — interface gráfica com tendências, busca,
+> modo “assistindo” (vídeo + coluna lateral), tela cheia, histórico,
+> inscrições por RSS, SponsorBlock, download sob demanda e atualização pelo
+> GitHub.
 
-## Por que esta stack
+## Destaques
 
-- O motor de vídeo é o `mpv`, que já usa aceleração por hardware (VA-API).
-- A API oficial entrega tendências, busca e metadados confiáveis sem raspar o
-  site; o `yt-dlp` cobre a busca quando a API não está disponível.
-- O `yt-dlp` também resolve a URL de stream, tarefa que a API não faz.
-- O Rust cuida da UI, do JSON e do IPC com o `mpv`.
-- O consumo fica bem abaixo de um navegador completo, porque não há WebKit nem
-  JavaScript do site rodando o tempo todo.
-- **Relm4/GTK4** dá uma interface nativa, com licença livre (Relm4 MIT/Apache,
-  GTK/libadwaita LGPL) e integração direta com o desktop.
+- **Leve:** sem navegador embutido; o app controla o `mpv` por IPC.
+- **Player embutido:** vídeo dentro da janela (X11 `--wid`), com fallback para
+  janela externa quando o embed não está disponível.
+- **API oficial + fallback:** YouTube Data API v3 para tendências/busca;
+  fallback automático para `yt-dlp` na busca.
+- **Modo assistindo:** vídeo à esquerda e recomendações/resultados à direita;
+  pesquisar durante a reprodução mantém o vídeo tocando.
+- **Tela cheia:** F11 ou botão da barra; `Esc` sai da tela cheia.
+- **Controles próprios:** barra com pausa, seek, volume, autoplay, SponsorBlock
+  e tela cheia (sem OSC do mpv).
+- **SponsorBlock:** pula trechos de patrocinador/autopromoção/interação via API
+  do SponsorBlock (pode ser desligado).
+- **Biblioteca local:** histórico e inscrições por RSS (sem login), salvos em
+  `~/.config/rusttube/`.
+- **Download opcional:** só por comando explícito, em `~/Vídeos/RustTube/`.
 
-## Dependências
+## Download
 
-- Rust recente (testado com 1.100).
+Baixe o pacote `.deb` (amd64) na página de releases:
+
+- https://github.com/usergabrielXXX/RustTube/releases/latest
+
+Instalação:
+
+```sh
+sudo dpkg -i rusttube_0.1.0_amd64.deb
+sudo apt-get -f install
+```
+
+O pacote instala o binário, o atalho e os ícones. Dependências principais:
+`libgtk-4-1`, `libadwaita-1-0`, `mpv`, `curl` (recomendado: `yt-dlp`).
+
+## Dependências para compilar
+
+- Rust recente (edition 2021).
 - GTK4 e libadwaita de desenvolvimento.
-- `yt-dlp` atualizado.
-- `mpv`.
-- `curl`.
+- `mpv`, `curl` e `yt-dlp` atualizado.
 - Uma chave da **YouTube Data API v3**.
 
 No Debian/Ubuntu/Linux Mint:
 
 ```sh
-sudo apt install libgtk-4-dev libadwaita-1-dev mpv curl
+sudo apt install libgtk-4-dev libadwaita-1-dev mpv curl yt-dlp
 ```
 
-O projeto usa as features `libadwaita` e `gnome_46` do Relm4, que casam com
-GTK 4.14 e libadwaita 1.5. O `yt-dlp` do apt costuma ficar desatualizado:
-prefira o binário oficial ou `pipx`, e atualize quando o YouTube mudar algo.
+O projeto usa as features `libadwaita` e `gnome_46` do Relm4 (GTK 4.14 /
+libadwaita 1.5). Prefira um `yt-dlp` recente (binário oficial ou `pipx`), pois
+o do apt costuma ficar desatualizado.
 
 ## Configurar a chave da API
 
 Crie a chave no Google Cloud, ative a **YouTube Data API v3** e restrinja a
-chave a essa API. Guarde-a **fora do repositório**, em um arquivo legível só
-pelo dono:
+chave a essa API. Guarde-a **fora do repositório**:
 
 ```sh
 mkdir -p ~/.config/rusttube
@@ -58,70 +78,88 @@ JSON
 chmod 600 ~/.config/rusttube/config.json
 ```
 
-Também é possível usar a variável `RUSTTUBE_YOUTUBE_API_KEY`; ela tem
-prioridade sobre o arquivo. O RustTube nunca coloca a chave na URL, na linha de
-comando ou nos logs: as chamadas usam `curl` com o cabeçalho `X-Goog-Api-Key`
-enviado pela entrada padrão.
+Também é possível usar a variável `RUSTTUBE_YOUTUBE_API_KEY` (prioridade sobre
+o arquivo). O RustTube nunca coloca a chave na URL, na linha de comando ou nos
+logs: as chamadas usam `curl` com o cabeçalho `X-Goog-Api-Key` enviado pela
+entrada padrão.
 
-**Nunca faça commit da chave.** O `config.json` é ignorado pelo git, mas a
-proteção principal é mantê-lo em `~/.config`, fora da árvore do projeto. O
-comando `diagnostico` mostra apenas se a chave existe, nunca o valor.
+**Nunca faça commit da chave.** O `config.json` fica fora da árvore do projeto.
+O diagnóstico mostra apenas se a chave existe, nunca o valor.
 
-### Cota
+### Cota da API
 
 A cota padrão é de **10.000 unidades por dia**:
 
 | Chamada | Uso no RustTube | Custo |
 | --- | --- | --- |
-| `videos.list` com `chart=mostPopular` | tendências | 1 |
-| `videos.list` por IDs | detalhes (duração, views, ao vivo) | 1 |
-| `videoCategories.list` | categorias dos chips | 1 |
-| `channels.list` | dados de canal | 1 |
+| `videos.list` (`chart=mostPopular`) | tendências | 1 |
+| `videos.list` (por IDs) | detalhes (duração, views, ao vivo) | 1 |
+| `videoCategories.list` | categorias | 1 |
+| `channels.list` / `playlists.list` / `playlistItems.list` | canais/playlists | 1 |
 | `search.list` | busca por termo | 100 |
 
-Uma busca pela interface custa até **101 unidades** (busca + detalhes). Quando
-a API recusa a requisição, seja por cota, rede ou chave inválida, a busca
-imprime um aviso e continua pelo `yt-dlp`. As tendências e os chips de
-categoria dependem da API.
+Uma busca custa até **101 unidades** (busca + detalhes). Quando a API falha
+(cota, rede ou chave), a busca imprime um aviso e cai para o `yt-dlp`.
+Tendências/categorias dependem da API.
 
 ## Compilar e executar
 
-```sh
-cargo build --release
+Para desenvolvimento, use `cargo run` (não é necessário instalar o `.deb`):
 
-# interface gráfica (Relm4/GTK4)
+```sh
+# interface gráfica
 cargo run -- interface
 
-# diagnóstico do ambiente (yt-dlp, mpv, curl, API e caminhos)
+# diagnóstico do ambiente
 cargo run -- diagnostico
 
-# tendências reais do Brasil (1 a 50, padrão 12)
+# tendências (1 a 50)
 cargo run -- tendencias 12
 
-# busca (API oficial; fallback automático para yt-dlp)
-cargo run -- buscar "jornal nacional"
+# busca (API; fallback para yt-dlp)
+cargo run -- buscar "linux"
 
-# tocar online (inicia o mpv e carrega a URL)
-cargo run -- tocar "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+# tocar uma URL (mpv)
+cargo run -- tocar "https://www.youtube.com/watch?v=VIDEO_ID"
 
 # controles do player em execução
 cargo run -- status
 cargo run -- pausar
 cargo run -- continuar
-cargo run -- avancar 15
-cargo run -- voltar 5
-cargo run -- volume 40
+cargo run -- alternar-pausa
+cargo run -- avancar 10
+cargo run -- voltar 10
+cargo run -- volume 80
 cargo run -- parar
 cargo run -- sair
 
-# ajuda
-cargo run -- --ajuda
+# download sob demanda (~/Vídeos/RustTube)
+cargo run -- baixar "https://www.youtube.com/watch?v=VIDEO_ID"
+
+# verificar atualização
+cargo run -- atualizar
 ```
 
-A janela abre sem decoração em 1280x660, com tema escuro. Ao iniciar, carrega
-as tendências do Brasil; a busca fica no topo e os chips filtram categorias ou
-disparam termos. Clicar em um cartão abre o vídeo no `mpv`. Para fechar, use
-`Esc` ou clique no avatar e escolha **Sair**.
+Build release:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release
+```
+
+## Como usar a interface
+
+- A janela abre maximizada, com tema escuro.
+- A tela inicial mostra as **tendências do Brasil**.
+- A busca no topo aceita termos; filtros de busca ficam logo abaixo.
+- Clicar em um cartão abre o vídeo no modo **assistindo**: player à esquerda,
+  lista “A seguir”/resultados à direita.
+- Pesquisar enquanto assiste atualiza a coluna lateral sem parar o vídeo.
+- **F11** (ou botão na barra) alterna tela cheia; **Esc** sai da tela cheia.
+- O menu (avatar) dá acesso a histórico, inscrições RSS, atualização, download
+  do vídeo atual e sair.
 
 ## Arquitetura
 
@@ -137,46 +175,53 @@ disparam termos. Clicar em um cartão abre o vídeo no `mpv`. Para fechar, use
 │                    │──────────────────────>│  yt-dlp  │
 │                    │   JSON IPC (socket)   └──────────┘
 │                    │<────────────────────> ┌──────────┐
-└────────────────────┘                       │   mpv    │──VA-API──> tela
+└────────────────────┘  X11 --wid (embed)     │   mpv    │──VA-API──> tela
                                              └──────────┘
 ```
 
-O `mpv` roda em processo separado no MVP. Isso mantém o app simples e permite
-medir o consumo real antes de cogitar embutir o vídeo com libmpv.
+O `mpv` roda em processo separado e é controlado por IPC JSON
+(`$XDG_RUNTIME_DIR/rusttube-mpv.sock`). Na interface, o vídeo é embutido por uma
+janela filha X11 (`--wid`); se o embed não for possível, o RustTube cai para a
+janela externa do mpv.
 
-O controle usa o socket IPC em `$XDG_RUNTIME_DIR/rusttube-mpv.sock` e a saída
-do player fica em `~/.cache/rusttube/mpv.log`, útil quando o YouTube muda algo
-e o `yt-dlp` falha. As miniaturas ficam em `~/.cache/rusttube/miniaturas/`.
+Notas de desempenho:
+- Tendências/busca pela API costumam responder rápido; miniaturas carregam em
+  segundo plano.
+- O atraso até o primeiro quadro costuma vir da extração do `yt-dlp` pelo mpv
+  (alguns segundos por vídeo).
 
 ## Estrutura
 
 ```
 src/
   main.rs          ponto de entrada e comandos do CLI
-  comando.rs       execução de programas externos (com entrada padrão)
-  configuracao.rs  chave da API fora do repositório e caminhos XDG
-  diagnostico.rs   verificação de yt-dlp, mpv, curl, API e ambiente
+  atualizacao.rs   verificação/instalação de atualização via GitHub
+  biblioteca.rs    histórico, inscrições RSS e preferências
+  comando.rs       execução de programas externos
+  configuracao.rs  chave da API e caminhos XDG
+  diagnostico.rs   verificação do ambiente
+  embutido.rs      janela filha X11 para embed do mpv
   erro.rs          erros do aplicativo
-  fonte.rs         escolha entre API e yt-dlp, tendências e miniaturas
-  formato.rs       duração, visualizações compactas e tempo relativo
-  interface.rs     janela Relm4/GTK4, busca, chips, cards e clique para tocar
-  player.rs        mpv em processo separado, socket IPC e controles
+  fonte.rs         escolha entre API e yt-dlp, miniaturas
+  formato.rs       duração, visualizações e tempo relativo
+  interface.rs     janela Relm4/GTK4, player e interações
+  player.rs        mpv, socket IPC, controles e observador
+  sponsorblock.rs  consulta de segmentos SponsorBlock
   video.rs         tipo comum `VideoResumo`
-  youtube.rs       cliente da YouTube Data API v3 e cache de miniaturas
-  ytdlp.rs         busca via yt-dlp e interpretação do JSON
+  youtube.rs       cliente da YouTube Data API v3
+  ytdlp.rs         busca/download via yt-dlp
 gui/relm4/
   estilo.css       tema escuro e layout
-  LEIAME.md        notas da interface
+assets/            ícones/arte do app
+scripts/           empacotamento .deb
 ```
 
 ## Documentos
 
-- [`PROCESSO.md`](PROCESSO.md): escopo, decisões, fases, riscos e regras.
+- [`PROCESSO.md`](PROCESSO.md): escopo, decisões, fases e riscos.
 - [`PROGRESSO.md`](PROGRESSO.md): diário de bordo com data, hora e fuso.
-- [`gui/relm4/LEIAME.md`](gui/relm4/LEIAME.md): detalhes da interface.
-- [`docs/FULL-CLIENT.md`](docs/FULL-CLIENT.md): plano antigo de um cliente
-  completo em C++/Qt, arquivado como referência.
+- [`docs/FULL-CLIENT.md`](docs/FULL-CLIENT.md): plano antigo (C++/Qt), arquivado.
 
 ## Licença
 
-[MIT](LICENSE) — livre para usar, modificar e distribuir.
+[MIT](LICENSE)
