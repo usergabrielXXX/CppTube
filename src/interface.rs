@@ -11,7 +11,7 @@ use relm4::prelude::*;
 use crate::erro::Erro;
 use crate::player::EventoPlayer;
 use crate::video::VideoResumo;
-use crate::{biblioteca, fonte, formato, player, sponsorblock, youtube, ytdlp};
+use crate::{atualizacao, biblioteca, fonte, formato, player, sponsorblock, youtube, ytdlp};
 
 const ESTILO: &str = include_str!("../gui/relm4/estilo.css");
 const COLUNAS: usize = 3;
@@ -221,6 +221,8 @@ enum Mensagem {
     TocarFila,
     AbrirCanal(String),
     VoltarLista,
+    BuscarAtualizacao,
+    ResultadoAtualizacao(Result<Option<String>, String>),
 }
 
 impl SimpleComponent for JanelaPrincipal {
@@ -638,6 +640,32 @@ impl SimpleComponent for JanelaPrincipal {
                     rolagem.vadjustment().set_value(pos);
                 });
             }
+            Mensagem::BuscarAtualizacao => {
+                self.atualizar_estado("Verificando atualizações no GitHub...", false);
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let r = match atualizacao::verificar() {
+                        Ok(Some(a)) => Ok(Some(format!(
+                            "Nova versão {} disponível: {}",
+                            a.versao_nova, a.url
+                        ))),
+                        Ok(None) => Ok(None),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    sender.input(Mensagem::ResultadoAtualizacao(r));
+                });
+            }
+            Mensagem::ResultadoAtualizacao(r) => match r {
+                Ok(Some(msg)) => self.atualizar_estado(
+                    &format!("{msg} (use `rusttube atualizar` para instalar)"),
+                    false,
+                ),
+                Ok(None) => self.atualizar_estado(
+                    &format!("RustTube {} já está atualizado.", env!("CARGO_PKG_VERSION")),
+                    false,
+                ),
+                Err(e) => self.mostrar_erro("Atualização", &Erro::PlayerIndisponivel { motivo: e }),
+            },
         }
     }
 }
@@ -734,6 +762,14 @@ impl JanelaPrincipal {
                 self.atualizar_estado(&format!("Idioma definido para {i}."), false);
                 return;
             }
+        }
+        if let Some(url) = termo.strip_prefix("remover:") {
+            let url = url.trim();
+            match biblioteca::remover_inscricao(url) {
+                Ok(()) => self.atualizar_estado("Inscrição removida (se existia).", false),
+                Err(e) => self.mostrar_erro("Falha ao remover inscrição", &e),
+            }
+            return;
         }
         if termo.contains("feeds/videos.xml") {
             match biblioteca::adicionar_inscricao(&termo) {
@@ -1330,6 +1366,11 @@ fn montar_topo(
     let sender_g = sender.clone();
     gerenciar.connect_clicked(move |_| sender_g.input(Mensagem::GerenciarInscricoes));
 
+    let atualizar_app = gtk::Button::with_label("Buscar atualização");
+    atualizar_app.add_css_class("flat");
+    let sender_u = sender.clone();
+    atualizar_app.connect_clicked(move |_| sender_u.input(Mensagem::BuscarAtualizacao));
+
     let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
     sponsor.set_active(
         biblioteca::carregar_preferencias()
@@ -1359,6 +1400,7 @@ fn montar_topo(
     menu_caixa.append(&inscricoes);
     menu_caixa.append(&gerenciar);
     menu_caixa.append(&fila_btn);
+    menu_caixa.append(&atualizar_app);
     menu_caixa.append(&sponsor);
     menu_caixa.append(&dica);
     menu_caixa.append(&sair);

@@ -1,3 +1,4 @@
+mod atualizacao;
 mod biblioteca;
 mod comando;
 mod configuracao;
@@ -41,6 +42,7 @@ fn executar() -> Result<(), erro::Erro> {
             Ok(())
         }
         Some("diagnostico") => diagnostico::executar(),
+        Some("atualizar") => executar_atualizar(),
         Some("interface") | Some("janela") => interface::executar(),
         Some("buscar") => {
             let termo = argumentos.collect::<Vec<_>>().join(" ");
@@ -91,6 +93,12 @@ fn executar() -> Result<(), erro::Erro> {
             println!("mpv encerrado");
             Ok(())
         }
+        Some("baixar") => {
+            let url = argumentos
+                .next()
+                .ok_or_else(|| erro::Erro::ArgumentoAusente("baixar <url>".to_string()))?;
+            executar_baixar(&url)
+        }
         Some(desconhecido) => Err(erro::Erro::ComandoDesconhecido(desconhecido.to_string())),
     }
 }
@@ -121,6 +129,67 @@ fn executar_categorias() -> Result<(), erro::Erro> {
             "somente leitura"
         };
         println!("{}	{} ({marca})", c.id, c.titulo);
+    }
+    Ok(())
+}
+
+fn executar_baixar(url: &str) -> Result<(), erro::Erro> {
+    let dir = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let destino = std::path::PathBuf::from(dir)
+        .join("Vídeos")
+        .join("RustTube");
+    std::fs::create_dir_all(&destino).map_err(|e| erro::Erro::Ambiente {
+        descricao: format!("criar {}", destino.display()),
+        fonte: e,
+    })?;
+    let saida = destino.join("%(title)s [%(id)s].%(ext)s");
+    println!("Baixando para {} ...", destino.display());
+    let status = std::process::Command::new("yt-dlp")
+        .arg("-f")
+        .arg("bv*[height<=720][vcodec^=avc1]+ba/b[height<=720]/best")
+        .arg("-o")
+        .arg(&saida)
+        .arg(url)
+        .status()
+        .map_err(|e| erro::Erro::FalhaAoExecutar {
+            programa: "yt-dlp".to_string(),
+            fonte: e,
+        })?;
+    if status.success() {
+        println!("Download concluído.");
+        Ok(())
+    } else {
+        Err(erro::Erro::ComandoFalhou {
+            programa: "yt-dlp".to_string(),
+            codigo: status.code(),
+            saida_erro: "falha no download".to_string(),
+        })
+    }
+}
+
+fn executar_atualizar() -> Result<(), erro::Erro> {
+    println!("Verificando atualizações em https://github.com/usergabrielXXX/RustTube/releases ...");
+    match atualizacao::verificar()? {
+        None => {
+            println!(
+                "Você já está na versão mais recente ({}).",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        Some(a) => {
+            println!(
+                "Nova versão disponível: {} (atual: {})",
+                a.versao_nova, a.versao_atual
+            );
+            println!("Release: {}", a.url);
+            if let Some(deb) = &a.asset_deb {
+                println!("Baixando e instalando pacote .deb...");
+                atualizacao::instalar_deb(deb)?;
+                println!("Atualização instalada. Reinicie o RustTube.");
+            } else {
+                println!("Nenhum .deb encontrado na release. Baixe manualmente.");
+            }
+        }
     }
     Ok(())
 }
@@ -317,10 +386,12 @@ Reprodução:
   status                mostra título, posição, estado e volume
   parar                 para o vídeo e deixa o mpv ocioso
   sair                  encerra o mpv
+  baixar <url>          baixa o vídeo (sob demanda) em ~/Vídeos/RustTube
 
 Sistema:
   interface             abre a janela gráfica (Relm4/GTK4)
   diagnostico           mostra yt-dlp, mpv, API do YouTube e ambiente
+  atualizar             busca atualização no GitHub e instala .deb
   ajuda                 mostra esta ajuda
   versao                mostra a versão"
     );

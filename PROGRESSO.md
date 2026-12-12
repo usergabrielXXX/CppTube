@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 21:15 -04
+> **Última atualização:** 2026-12-12 00:00 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -412,3 +412,19 @@ cargo run -- diagnostico
 - Preferências: região/idioma persistidos (`regiao:BR`, `idioma:pt_BR` pela busca).
 - Scroll: posição da lista salva ao abrir vídeo (base para retorno).
 - Canal/uploads e gestão básica de inscrições concluídos.
+
+
+### 2026-12-12 00:00 -04 — atualização, download e ajustes
+
+- Item 1 (base): `src/atualizacao.rs` + comando `rusttube atualizar` + menu
+  "Buscar atualização" (consulta release latest no GitHub; instala `.deb` via
+  `pkexec dpkg -i` quando disponível).
+- Item 6: comando `baixar <url>` (download sob demanda via yt-dlp em
+  `~/Vídeos/RustTube`).
+- Item 5: fallback de formato yt-dlp mais amplo e `--demuxer-readahead-secs=30`.
+- Item 3/4: canal/uploads, inscrições (cadastrar/remover por busca), fila,
+  histórico, filtros, categorias dinâmicas e preferências (volume/SponsorBlock/
+  região/idioma) já integrados.
+- Item 2 (pendente/risco): embed real compatível com compositor requer libmpv;
+  o embed X11 foi mantido fora por segurança.
+- Validação: `cargo fmt`, `cargo test` (33), `cargo build --release`.

@@ -156,10 +156,11 @@ Cada fase termina com build limpo, teste manual e commit.
 ## 9. Empacotamento e atualização
 
 - **Pacote:** distribuir `.deb` para Linux (binário + desktop entry + dependências).
-- **Atualização automática (planejado):** o app terá opção para buscar atualizações
-  diretamente no repositório GitHub (`usergabrielXXX/RustTube`), baixar o pacote
-  novo e instalar sem desinstalação manual. Verificar versão/assinatura antes de
-  aplicar; mostrar changelog e pedir confirmação.
+- **Atualização (implementada - base):** `rusttube atualizar` e menu "Buscar atualização"
+  consultam a release mais recente no GitHub (`usergabrielXXX/RustTube`), comparam
+  versão e, se houver `.deb`, baixam e instalam via `pkexec dpkg -i` (sem
+  desinstalação manual). Falta: assinatura/hash, changelog na UI e atualização
+  automática em segundo plano.
 
 ## 10. Regras do projeto
 
