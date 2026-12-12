@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 04:31 -04
+> **Última atualização:** 2026-12-12 04:34 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -476,3 +476,12 @@ cargo run -- diagnostico
 - CSS: `.chips`/`.chip` substituídos por `.filtros` e `button.botao-mais`
   (usado pelo "Carregar mais").
 - `.deb` reconstruído e reinstalado; conferido por screenshot e smoke test.
+
+### 2026-12-12 04:34 -04 — novo ícone do app
+
+- Ícone trocado por `rustacean-play` (fonte: `~/Downloads/rustacean-play.ico`,
+  256 px convertido para PNG).
+- Marca no topo aumentada de 26 px para 36 px.
+- Ícones do pacote (`rusttube-256.png` / `-512.png`) regenerados a partir do
+  novo desenho; `.deb` reconstruído e reinstalado.
+- A partir desta entrada, os commits ficam apenas locais (sem push).

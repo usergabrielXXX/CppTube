@@ -1101,11 +1101,11 @@ fn montar_topo(
     let marca = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     marca.set_valign(gtk::Align::Center);
 
-    let bytes = gtk::glib::Bytes::from_static(include_bytes!("../assets/rustacean.png"));
+    let bytes = gtk::glib::Bytes::from_static(include_bytes!("../assets/rustacean-play.png"));
     let textura = gtk::gdk::Texture::from_bytes(&bytes).expect("ícone do RustTube");
     let play = gtk::Image::from_paintable(Some(&textura));
     play.add_css_class("logo-marca");
-    play.set_pixel_size(26);
+    play.set_pixel_size(36);
     play.set_valign(gtk::Align::Center);
 
     let nome = gtk::Label::new(Some("RustTube"));
