@@ -122,7 +122,10 @@ quando a API responde; o fallback para `yt-dlp` não usa a chave.
    mpv `--wid`, com `--x11-bypass-compositor=no` para não abrir "buraco" no
    compositor; barra de controles fica junto do vídeo. Fallback para janela
    externa quando o embed falha. SponsorBlock automático via API (categorias
-   padrão).
+   padrão). Modo "assistindo" no estilo YouTube (vídeo à esquerda, coluna
+   "A seguir" à direita). Tela cheia é da janela GTK (F11/botão), não do mpv;
+   `Esc` apenas sai da tela cheia. Janela com decoração normal
+   (fechar/minimizar/maximizar) e abertura maximizada.
 6. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
 7. **Opcional**: legendas, migração para libmpv/vaapi render API, mais
    categorias/configuração do SponsorBlock.

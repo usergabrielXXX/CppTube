@@ -30,7 +30,7 @@ const INTERVALO_TEMPO: Duration = Duration::from_millis(250);
 const INTERVALO_RECONEXAO: Duration = Duration::from_secs(1);
 
 /// Propriedades observadas no mpv e os identificadores usados nos eventos.
-const PROPRIEDADES_OBSERVADAS: [(&str, u64); 8] = [
+const PROPRIEDADES_OBSERVADAS: [(&str, u64); 7] = [
     ("time-pos", 1),
     ("duration", 2),
     ("pause", 3),
@@ -38,7 +38,6 @@ const PROPRIEDADES_OBSERVADAS: [(&str, u64); 8] = [
     ("idle-active", 5),
     ("eof-reached", 6),
     ("media-title", 7),
-    ("fullscreen", 8),
 ];
 
 /// Devolve a primeira linha de `mpv --version`, que traz a versão do player.
@@ -320,17 +319,6 @@ pub fn alternar_pausa() -> Result<bool, Erro> {
     Ok(pausado)
 }
 
-/// Alterna a tela cheia da janela do mpv.
-pub fn alternar_tela_cheia() -> Result<(), Erro> {
-    let mut conexao = Conexao::conectar()?;
-    let atual = conexao
-        .consultar("fullscreen")?
-        .and_then(|valor| valor.as_bool())
-        .unwrap_or(false);
-    conexao.comando(&[json!("set_property"), json!("fullscreen"), json!(!atual)])?;
-    Ok(())
-}
-
 /// Ajusta o volume (0 a 100).
 pub fn definir_volume(volume: u32) -> Result<(), Erro> {
     let mut conexao = Conexao::conectar()?;
@@ -400,7 +388,6 @@ pub struct EstadoPlayer {
     pub duracao: Option<f64>,
     pub pausado: bool,
     pub volume: Option<f64>,
-    pub tela_cheia: bool,
 }
 
 impl Default for EstadoPlayer {
@@ -413,7 +400,6 @@ impl Default for EstadoPlayer {
             duracao: None,
             pausado: false,
             volume: None,
-            tela_cheia: false,
         }
     }
 }
@@ -458,10 +444,6 @@ pub fn estado() -> Result<EstadoPlayer, Erro> {
         volume: conexao
             .consultar("volume")?
             .and_then(|valor| valor.as_f64()),
-        tela_cheia: conexao
-            .consultar("fullscreen")?
-            .and_then(|valor| valor.as_bool())
-            .unwrap_or(false),
     })
 }
 
@@ -557,9 +539,6 @@ fn atualizar_propriedade(estado: &mut EstadoPlayer, nome: &str, dado: Option<&Va
         }
         "media-title" => {
             estado.titulo = dado.and_then(Value::as_str).map(str::to_string);
-        }
-        "fullscreen" => {
-            estado.tela_cheia = dado.and_then(Value::as_bool).unwrap_or(false);
         }
         _ => {}
     }

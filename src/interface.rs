@@ -27,9 +27,15 @@ struct JanelaPrincipal {
     cabecalho: String,
     /// Evita que uma resposta antiga sobrescreva uma busca mais recente.
     geracao: u64,
+    topo: gtk::CenterBox,
     grade: gtk::Grid,
     rolagem: gtk::ScrolledWindow,
     estado: gtk::Label,
+    filtros: gtk::Box,
+    coluna_direita: gtk::Box,
+    lista_lateral: gtk::Box,
+    /// Layout de "assistindo": player à esquerda e lista à direita.
+    modo_player: bool,
     barra: BarraPlayer,
     /// ID do vídeo atual, usado pelo SponsorBlock.
     video_atual: Option<String>,
@@ -73,12 +79,16 @@ struct JanelaPrincipal {
 }
 
 struct Widgets {
+    topo: gtk::CenterBox,
     grade: gtk::Grid,
     rolagem: gtk::ScrolledWindow,
     estado: gtk::Label,
+    filtros: gtk::Box,
     area_video: gtk::DrawingArea,
     revelador_video: gtk::Revealer,
     botao_mais: gtk::Button,
+    coluna_direita: gtk::Box,
+    lista_lateral: gtk::Box,
 }
 
 /// Barra de reprodução na base da janela.
@@ -119,6 +129,7 @@ enum Mensagem {
     AlternarMudo,
     AlternarAutoplay(bool),
     AlternarTelaCheia,
+    AtualizarTelaCheia,
     AjustarVideo,
     AjustarVolume(f64),
     Mover(f64),
@@ -157,8 +168,7 @@ impl SimpleComponent for JanelaPrincipal {
         gtk::ApplicationWindow::builder()
             .title("RustTube")
             .default_width(1280)
-            .default_height(660)
-            .decorated(false)
+            .default_height(700)
             .build()
     }
 
@@ -171,6 +181,9 @@ impl SimpleComponent for JanelaPrincipal {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
 
         root.add_css_class("janela");
+        // Abre maximizado (como o YouTube), mas o gerenciador de janelas
+        // continua cuidando de fechar, minimizar e restaurar.
+        root.maximize();
         let (widgets, barra) = montar(&root, &sender);
 
         let prefs = biblioteca::carregar_preferencias();
@@ -185,9 +198,14 @@ impl SimpleComponent for JanelaPrincipal {
         let model = JanelaPrincipal {
             cabecalho: "Em alta no Brasil".to_string(),
             geracao: 0,
+            topo: widgets.topo,
             grade: widgets.grade,
             rolagem: widgets.rolagem,
             estado: widgets.estado,
+            filtros: widgets.filtros,
+            coluna_direita: widgets.coluna_direita,
+            lista_lateral: widgets.lista_lateral,
+            modo_player: false,
             barra,
             video_atual: None,
             segmentos: Vec::new(),
@@ -217,6 +235,14 @@ impl SimpleComponent for JanelaPrincipal {
             posicao_rolagem: 0.0,
             autoplay_ativo,
         };
+
+        // Mantém ícone e layout sincronizados com a tela cheia (inclusive F11).
+        let sender_fs = sender.clone();
+        model
+            .janela
+            .connect_notify_local(Some("fullscreened"), move |_, _| {
+                sender_fs.input(Mensagem::AtualizarTelaCheia);
+            });
 
         // Redimensionar a janela também reposiciona a área do vídeo embutido.
         let sender_largura = sender.clone();
@@ -314,6 +340,7 @@ impl SimpleComponent for JanelaPrincipal {
                     self.fila = self.videos.iter().skip(pos + 1).cloned().collect();
                 }
                 let wid = self.preparar_video_embutido();
+                self.entrar_modo_player(&sender);
 
                 // Após a animação do revelador, realinha a janela do mpv.
                 let sender_ajuste = sender.clone();
@@ -332,7 +359,15 @@ impl SimpleComponent for JanelaPrincipal {
             }
             Mensagem::Reproducao { titulo, resultado } => match resultado {
                 Ok(()) => self.atualizar_estado(&format!("Tocando no mpv: {titulo}"), false),
-                Err(erro) => self.mostrar_erro("Falha ao tocar", &erro),
+                Err(erro) => {
+                    self.mostrar_erro("Falha ao tocar", &erro);
+                    self.revelador_video.set_reveal_child(false);
+                    if let Some(video) = &self.video_embutido {
+                        video.ocultar();
+                    }
+                    self.barra.revelador.set_reveal_child(false);
+                    self.sair_modo_player();
+                }
             },
             Mensagem::AlternarPausa => {
                 self.executar_controle(&sender, || player::alternar_pausa().map(|_| ()));
@@ -350,7 +385,10 @@ impl SimpleComponent for JanelaPrincipal {
                 );
             }
             Mensagem::AlternarTelaCheia => {
-                self.executar_controle(&sender, player::alternar_tela_cheia);
+                self.alternar_tela_cheia();
+            }
+            Mensagem::AtualizarTelaCheia => {
+                self.atualizar_tela_cheia(&sender);
             }
             Mensagem::AjustarVideo => {
                 if let Some(video) = &self.video_embutido {
@@ -421,6 +459,7 @@ impl SimpleComponent for JanelaPrincipal {
                     if let Some(video) = &self.video_embutido {
                         video.ocultar();
                     }
+                    self.sair_modo_player();
                     self.atualizar_estado("Reprodução parada.", false);
                 }
                 Err(erro) => self.mostrar_erro("Falha ao parar", &erro),
@@ -434,15 +473,30 @@ impl SimpleComponent for JanelaPrincipal {
                     self.barra
                         .icone_pausa
                         .set_icon_name(Some("media-playback-start-symbolic"));
-                    if self.autoplay_ativo {
-                        if let Some(proximo) = self.fila.first().cloned() {
-                            self.fila.remove(0);
-                            sender.input(Mensagem::AbrirVideo {
-                                url: proximo.url,
-                                titulo: proximo.titulo,
-                                canal: proximo.canal,
-                            });
+
+                    let proximo = if self.autoplay_ativo {
+                        self.fila.first().cloned()
+                    } else {
+                        None
+                    };
+
+                    if let Some(proximo) = proximo {
+                        self.fila.remove(0);
+                        sender.input(Mensagem::AbrirVideo {
+                            url: proximo.url,
+                            titulo: proximo.titulo,
+                            canal: proximo.canal,
+                        });
+                    } else {
+                        // Sem próximo vídeo: esconde o embed para não deixar
+                        // a janela do mpv vazia e transparente sobre o desktop.
+                        self.revelador_video.set_reveal_child(false);
+                        if let Some(video) = &self.video_embutido {
+                            video.ocultar();
                         }
+                        self.barra.revelador.set_reveal_child(false);
+                        self.sair_modo_player();
+                        self.atualizar_estado("Vídeo concluído.", false);
                     }
                 }
                 EventoPlayer::Falha(motivo) => {
@@ -691,6 +745,7 @@ impl JanelaPrincipal {
         let pagina = if anexar {
             self.proxima_pagina.clone()
         } else {
+            self.sair_modo_player();
             self.geracao += 1;
             self.proxima_pagina = None;
             self.videos.clear();
@@ -843,6 +898,9 @@ impl JanelaPrincipal {
         self.botao_mais.set_visible(self.proxima_pagina.is_some());
 
         self.grade.queue_resize();
+        if self.modo_player {
+            self.atualizar_lateral(sender);
+        }
         if !anexar {
             let rolagem = self.rolagem.clone();
             gtk::glib::idle_add_local_once(move || {
@@ -872,6 +930,103 @@ impl JanelaPrincipal {
         eprintln!("{prefixo}: {erro}");
     }
 
+    /// Entra no layout de "assistindo": vídeo à esquerda, recomendações à direita.
+    fn entrar_modo_player(&mut self, sender: &ComponentSender<Self>) {
+        self.modo_player = true;
+        self.revelador_video.set_vexpand(true);
+        self.area_video.set_vexpand(true);
+        self.filtros.set_visible(false);
+        self.rolagem.set_visible(false);
+        self.coluna_direita
+            .set_visible(!self.janela.is_fullscreen());
+        self.atualizar_lateral(sender);
+    }
+
+    /// Volta ao layout de navegação (grade de vídeos).
+    fn sair_modo_player(&mut self) {
+        self.modo_player = false;
+        self.revelador_video.set_vexpand(false);
+        self.area_video.set_vexpand(false);
+        self.filtros.set_visible(true);
+        self.rolagem.set_visible(true);
+        self.coluna_direita.set_visible(false);
+        self.limpar_lateral();
+    }
+
+    /// Recomeça a lista lateral a partir dos vídeos já carregados.
+    fn atualizar_lateral(&self, sender: &ComponentSender<Self>) {
+        self.limpar_lateral();
+
+        let mut adicionados = 0usize;
+        for video in &self.videos {
+            if self.video_atual.as_deref() == Some(video.id.as_str()) {
+                continue;
+            }
+
+            let cartao = montar_cartao_lateral(video, adicionados, sender);
+            self.lista_lateral.append(&cartao);
+            adicionados += 1;
+
+            if adicionados >= 30 {
+                break;
+            }
+        }
+
+        if adicionados == 0 {
+            let vazio = gtk::Label::new(Some("Nenhuma recomendação disponível."));
+            vazio.add_css_class("meta");
+            vazio.set_margin_all(12);
+            vazio.set_wrap(true);
+            self.lista_lateral.append(&vazio);
+        }
+    }
+
+    fn limpar_lateral(&self) {
+        while let Some(filho) = self.lista_lateral.first_child() {
+            self.lista_lateral.remove(&filho);
+        }
+    }
+
+    fn alternar_tela_cheia(&self) {
+        if self.janela.is_fullscreen() {
+            self.janela.unfullscreen();
+        } else {
+            self.janela.fullscreen();
+        }
+    }
+
+    /// Sincroniza topo, colunas e ícone com o estado de tela cheia da janela.
+    fn atualizar_tela_cheia(&self, sender: &ComponentSender<Self>) {
+        let cheia = self.janela.is_fullscreen();
+        let icone = if cheia {
+            "view-restore-symbolic"
+        } else {
+            "view-fullscreen-symbolic"
+        };
+        self.barra.icone_tela_cheia.set_icon_name(Some(icone));
+        self.topo.set_visible(!cheia);
+
+        if self.modo_player {
+            self.filtros.set_visible(false);
+            self.rolagem.set_visible(false);
+            self.coluna_direita.set_visible(!cheia);
+            self.revelador_video.set_vexpand(true);
+            self.area_video.set_vexpand(true);
+        } else {
+            self.filtros.set_visible(true);
+            self.rolagem.set_visible(true);
+            self.coluna_direita.set_visible(false);
+            self.revelador_video.set_vexpand(false);
+            self.area_video.set_vexpand(false);
+        }
+
+        // Redimensionar a janela X11 filha depois da mudança de layout.
+        let sender_ajuste = sender.clone();
+        gtk::glib::timeout_add_local_once(Duration::from_millis(180), move || {
+            sender_ajuste.input(Mensagem::AjustarVideo);
+        });
+    }
+
     /// Prepara a barra para um vídeo recém-escolhido, antes do mpv responder.
     fn preparar_barra(&mut self) {
         self.barra.ajustando.set(false);
@@ -891,14 +1046,6 @@ impl JanelaPrincipal {
                 video.ajustar(&self.janela, &self.area_video);
             }
         }
-
-        self.barra
-            .icone_tela_cheia
-            .set_icon_name(Some(if estado.tela_cheia {
-                "view-restore-symbolic"
-            } else {
-                "view-fullscreen-symbolic"
-            }));
 
         let icone = if estado.pausado || estado.ocioso {
             "media-playback-start-symbolic"
@@ -948,9 +1095,9 @@ impl JanelaPrincipal {
             self.barra.icone_volume.set_icon_name(Some(icone));
         }
 
-        // Não reabre a barra depois de `parar` (ocioso sem fim), mas mantém
-        // o resultado visível quando o vídeo chega ao fim.
-        if !estado.ocioso || estado.fim {
+        // Só mantém a barra no modo "assistindo"; depois de parar ou terminar
+        // (sem próximo vídeo) ela precisa sumir junto com o player.
+        if self.modo_player && (!estado.ocioso || estado.fim) {
             self.barra.revelador.set_reveal_child(true);
         }
     }
@@ -1069,7 +1216,7 @@ fn montar(
 
     let topo = montar_topo(janela, sender);
     let barra = montar_barra(sender);
-    let (corpo, widgets) = montar_corpo(sender, &barra.revelador);
+    let (corpo, widgets) = montar_corpo(sender, &barra.revelador, &topo);
 
     raiz.append(&topo);
     raiz.append(&corpo);
@@ -1081,7 +1228,10 @@ fn montar(
     let sender_tecla = sender.clone();
     tecla.connect_key_pressed(move |_, chave, _, modificadores| {
         if chave == gtk::gdk::Key::Escape {
-            janela_tecla.close();
+            // Esc só sai da tela cheia; fechar a janela é papel do gerenciador.
+            if janela_tecla.is_fullscreen() {
+                janela_tecla.unfullscreen();
+            }
             return gtk::glib::Propagation::Stop;
         }
 
@@ -1116,6 +1266,10 @@ fn montar(
             }
             gtk::gdk::Key::m | gtk::gdk::Key::M => {
                 sender_tecla.input(Mensagem::AlternarMudo);
+                gtk::glib::Propagation::Stop
+            }
+            gtk::gdk::Key::F11 => {
+                sender_tecla.input(Mensagem::AlternarTelaCheia);
                 gtk::glib::Propagation::Stop
             }
             gtk::gdk::Key::Up => {
@@ -1237,7 +1391,7 @@ fn montar_topo(
     voltar_lista.connect_clicked(move |_| sender_vl.input(Mensagem::VoltarLista));
 
     let dica = gtk::Label::new(Some(
-        "Atalhos: Espaço/K pausa · J/L seek · M mudo · ↑/↓ volume. Busca: regiao:BR ou idioma:pt_BR",
+        "Atalhos: Espaço/K pausa · J/L seek · M mudo · ↑/↓ volume · F11 tela cheia. Busca: regiao:BR ou idioma:pt_BR",
     ));
     dica.add_css_class("meta");
     dica.set_xalign(0.0);
@@ -1283,6 +1437,7 @@ fn montar_topo(
 fn montar_corpo(
     sender: &ComponentSender<JanelaPrincipal>,
     barra: &gtk::Revealer,
+    topo: &gtk::CenterBox,
 ) -> (gtk::Box, Widgets) {
     let corpo = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     corpo.set_vexpand(true);
@@ -1292,10 +1447,12 @@ fn montar_corpo(
 
     let (revelador_video, area_video) = montar_area_video();
 
+    let filtros = montar_filtros(sender);
+
     // Vídeo e barra ficam juntos, fixos no topo; a lista rola abaixo.
     principal.append(&revelador_video);
     principal.append(barra);
-    principal.append(&montar_filtros(sender));
+    principal.append(&filtros);
 
     let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);
     conteudo.add_css_class("conteudo");
@@ -1346,17 +1503,27 @@ fn montar_corpo(
     });
 
     principal.append(&rolagem);
+
+    // Coluna de recomendações do modo "assistindo" (oculta fora dele).
+    let (coluna_direita, lista_lateral) = montar_coluna_direita(sender);
+    coluna_direita.set_visible(false);
+
     corpo.append(&principal);
+    corpo.append(&coluna_direita);
 
     (
         corpo,
         Widgets {
+            topo: topo.clone(),
             grade,
             rolagem,
             estado,
+            filtros,
             area_video,
             revelador_video,
             botao_mais,
+            coluna_direita,
+            lista_lateral,
         },
     )
 }
@@ -1412,6 +1579,142 @@ fn montar_filtros(sender: &ComponentSender<JanelaPrincipal>) -> gtk::Box {
     caixa.append(&ao_vivo);
 
     caixa
+}
+
+fn montar_coluna_direita(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, gtk::Box) {
+    let coluna = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    coluna.add_css_class("coluna-lateral");
+    coluna.set_width_request(360);
+    coluna.set_hexpand(false);
+    coluna.set_vexpand(true);
+
+    let titulo = gtk::Label::new(Some("A seguir"));
+    titulo.add_css_class("titulo-lateral");
+    titulo.set_xalign(0.0);
+    titulo.set_margin_start(16);
+    titulo.set_margin_end(8);
+    titulo.set_margin_top(14);
+    titulo.set_margin_bottom(10);
+    coluna.append(&titulo);
+
+    let lista = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    lista.add_css_class("lista-lateral");
+    lista.set_margin_start(8);
+    lista.set_margin_end(8);
+    lista.set_margin_bottom(12);
+
+    let rolagem = gtk::ScrolledWindow::new();
+    rolagem.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    rolagem.set_hexpand(true);
+    rolagem.set_vexpand(true);
+    rolagem.set_child(Some(&lista));
+    coluna.append(&rolagem);
+
+    let _ = sender;
+    (coluna, lista)
+}
+
+fn montar_cartao_lateral(
+    video: &VideoResumo,
+    indice: usize,
+    sender: &ComponentSender<JanelaPrincipal>,
+) -> gtk::Button {
+    let botao = gtk::Button::new();
+    botao.add_css_class("cartao-lateral");
+    botao.set_hexpand(true);
+    botao.set_cursor_from_name(Some("pointer"));
+
+    let caixa = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    caixa.set_margin_all(6);
+
+    let miniatura = gtk::Overlay::new();
+    miniatura.add_css_class("miniatura-lateral");
+    miniatura.set_overflow(gtk::Overflow::Hidden);
+    miniatura.set_size_request(168, 94);
+    miniatura.set_halign(gtk::Align::Start);
+
+    let caminho = youtube::caminho_miniatura(&video.id);
+    if caminho.is_file() {
+        let foto = gtk::Picture::new();
+        foto.set_filename(Some(&caminho));
+        foto.set_content_fit(gtk::ContentFit::Cover);
+        foto.set_can_shrink(true);
+        foto.set_halign(gtk::Align::Fill);
+        foto.set_valign(gtk::Align::Fill);
+        miniatura.set_child(Some(&foto));
+    } else {
+        let fundo = gtk::Label::new(Some("RustTube"));
+        fundo.add_css_class("logo-nome");
+        fundo.set_halign(gtk::Align::Center);
+        fundo.set_valign(gtk::Align::Center);
+        miniatura.set_child(Some(&fundo));
+    }
+
+    if video.ao_vivo {
+        let etiqueta = etiqueta_miniatura("AO VIVO");
+        etiqueta.add_css_class("ao-vivo");
+        miniatura.add_overlay(&etiqueta);
+    } else if let Some(segundos) = video.duracao_segundos {
+        let etiqueta = etiqueta_miniatura(&formato::duracao(Some(segundos)));
+        miniatura.add_overlay(&etiqueta);
+    }
+
+    let textos = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    textos.set_hexpand(true);
+    textos.set_valign(gtk::Align::Start);
+
+    let titulo = gtk::Label::new(Some(&video.titulo));
+    titulo.add_css_class("titulo-video");
+    titulo.set_wrap(true);
+    titulo.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    titulo.set_lines(2);
+    titulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    titulo.set_xalign(0.0);
+    titulo.set_halign(gtk::Align::Fill);
+    titulo.set_hexpand(true);
+
+    let canal = video.canal.as_deref().unwrap_or("canal desconhecido");
+    let canal_rotulo = gtk::Label::new(Some(canal));
+    canal_rotulo.add_css_class("meta");
+    canal_rotulo.set_xalign(0.0);
+    canal_rotulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+    let mut partes = vec![formato::visualizacoes_compactas(video.visualizacoes)];
+    if let Some(publicado) = video
+        .publicado_em
+        .as_deref()
+        .and_then(formato::tempo_relativo)
+    {
+        partes.push(publicado);
+    }
+    let meta = gtk::Label::new(Some(&partes.join(" • ")));
+    meta.add_css_class("meta");
+    meta.set_xalign(0.0);
+    meta.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+    textos.append(&titulo);
+    textos.append(&canal_rotulo);
+    textos.append(&meta);
+
+    caixa.append(&miniatura);
+    caixa.append(&textos);
+    botao.set_child(Some(&caixa));
+
+    let _ = indice;
+
+    let sender_clique = sender.clone();
+    let url = video.url.clone();
+    let titulo_clique = video.titulo.clone();
+    let canal_clique = video.canal.clone();
+    botao.connect_clicked(move |_| {
+        sender_clique.input(Mensagem::AbrirVideo {
+            url: url.clone(),
+            titulo: titulo_clique.clone(),
+            canal: canal_clique.clone(),
+        });
+    });
+
+    botao
 }
 
 fn montar_area_video() -> (gtk::Revealer, gtk::DrawingArea) {

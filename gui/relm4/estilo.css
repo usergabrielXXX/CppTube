@@ -452,3 +452,42 @@ scrollbar {
   min-width: 0;
   min-height: 0;
 }
+
+/* Modo "assistindo": coluna de recomendações à direita do vídeo. */
+.coluna-lateral {
+  background-color: #0f0f0f;
+  border-left: 1px solid #262626;
+}
+
+.titulo-lateral {
+  color: #f1f1f1;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.lista-lateral {
+  background-color: #0f0f0f;
+}
+
+button.cartao-lateral {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 10px;
+  padding: 0;
+  color: #f1f1f1;
+}
+
+button.cartao-lateral:hover {
+  background-color: #1f1f1f;
+}
+
+.miniatura-lateral {
+  background-color: #1f1f1f;
+  border-radius: 8px;
+}
+
+button.cartao-lateral .titulo-video {
+  font-size: 13px;
+}

@@ -4,10 +4,10 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 04:48 -04
+> **Última atualização:** 2026-12-12 05:11 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
-> **Último commit de código:** `c65e22c` (embed + SponsorBlock)
+> **Último commit de código:** `3066e0f` (layout de assistir + tela cheia)
 
 ## Estado em uma olhada
 
@@ -506,3 +506,18 @@ cargo run -- diagnostico
 - Fallback para janela externa se o embed não puder ser criado.
 - Validado com vídeo real (YouTube) por screenshot: vídeo dentro da janela,
   barra junto e sem buraco. `fmt`, `clippy -D warnings`, 34 testes e release OK.
+
+### 2026-12-12 05:11 -04 — layout de assistir e tela cheia
+
+- Modo "assistindo": player à esquerda e coluna "A seguir" à direita,
+  montada a partir dos vídeos já carregados (excluindo o vídeo atual). Fora
+  da reprodução, a grade volta a ocupar a janela.
+- Tela cheia agora é da janela GTK: **F11** e o botão da barra alternam; o
+  `Esc` apenas sai da tela cheia e não fecha mais o app.
+- Em tela cheia com vídeo, topo, grade e coluna somem e o embed expande; ao
+  sair, o layout de assistir volta com a coluna à direita.
+- Janela decorada normalmente (fechar/minimizar/maximizar) e abre maximizada,
+  eliminando a "sobra" inferior. Ao terminar sem próximo vídeo, o embed é
+  escondido (evitava a janela transparente mostrando o desktop) e a grade volta.
+- Validado por clique real (XTEST) e screenshots: grade → assistir → F11 →
+  Esc → grade. `fmt`, `clippy -D warnings`, 34 testes e release OK.
