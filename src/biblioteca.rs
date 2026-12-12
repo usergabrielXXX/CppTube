@@ -148,6 +148,7 @@ pub struct Preferencias {
     pub sponsorblock: Option<bool>,
     pub regiao: Option<String>,
     pub idioma: Option<String>,
+    pub autoplay: Option<bool>,
 }
 
 pub fn carregar_preferencias() -> Preferencias {
@@ -161,6 +162,7 @@ pub fn carregar_preferencias() -> Preferencias {
         sponsorblock: v.get("sponsorblock").and_then(Value::as_bool),
         regiao: v.get("regiao").and_then(Value::as_str).map(str::to_string),
         idioma: v.get("idioma").and_then(Value::as_str).map(str::to_string),
+        autoplay: v.get("autoplay").and_then(Value::as_bool),
     }
 }
 
@@ -181,6 +183,9 @@ pub fn salvar_preferencias(prefs: &Preferencias) -> Result<(), Erro> {
     }
     if let Some(v) = &prefs.idioma {
         obj.insert("idioma".to_string(), json!(v));
+    }
+    if let Some(v) = prefs.autoplay {
+        obj.insert("autoplay".to_string(), json!(v));
     }
     let corpo =
         serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| Erro::RespostaInvalida {

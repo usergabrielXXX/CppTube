@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 04:06 -04
+> **Última atualização:** 2026-12-12 04:25 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -450,3 +450,18 @@ cargo run -- diagnostico
   `Icon=rusttube`.
 - Script de empacotamento instala os ícones; `.deb` reinstalado (588K) e smoke
   test da interface sem erros.
+
+### 2026-12-12 04:25 -04 — nova barra do player
+
+- Barra redesenhada conforme `adiciona_player.png`: progresso fino no topo da
+  barra (linha + ponto vermelho), pausa/volume/tempo à esquerda e, à direita,
+  autoplay (pílula), engrenagem e tela cheia.
+- Removido por completo o visual antigo de `remova-2.png`: título/subtítulo do
+  vídeo, botões de ±10 s e botão de parar saíram da barra. Parar e SponsorBlock
+  ficam na engrenagem; volume abre em popover.
+- `--osc=no` também na janela externa do mpv: os controles passam a ser apenas
+  os da barra do RustTube (substitui a barra do `remover-3.png`).
+- Autoplay agora controla de fato o avanço da fila e é persistido em
+  `preferencias.json`. Tela cheia alterna a janela do mpv e o ícone acompanha o
+  estado real (`fullscreen` observado via IPC).
+- `.deb` reconstruído e reinstalado; smoke test da interface sem erros.

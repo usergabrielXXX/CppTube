@@ -106,8 +106,6 @@ struct JanelaPrincipal {
     rolagem: gtk::ScrolledWindow,
     estado: gtk::Label,
     barra: BarraPlayer,
-    /// Canal do vídeo aberto, mostrado na barra do player.
-    canal_atual: Option<String>,
     /// ID do vídeo atual, usado pelo SponsorBlock.
     video_atual: Option<String>,
     /// Segmentos SponsorBlock do vídeo atual.
@@ -146,6 +144,8 @@ struct JanelaPrincipal {
     regiao: String,
     idioma: String,
     posicao_rolagem: f64,
+    /// Avança sozinho para o próximo vídeo da fila ao terminar.
+    autoplay_ativo: bool,
 }
 
 struct Widgets {
@@ -161,13 +161,13 @@ struct Widgets {
 /// Barra de reprodução na base da janela.
 struct BarraPlayer {
     revelador: gtk::Revealer,
-    titulo: gtk::Label,
-    subtitulo: gtk::Label,
     icone_pausa: gtk::Image,
     escala: gtk::Scale,
     tempo: gtk::Label,
     volume: gtk::Scale,
     icone_volume: gtk::Image,
+    autoplay: gtk::ToggleButton,
+    icone_tela_cheia: gtk::Image,
     /// Verdadeiro enquanto o usuário arrasta a barra de posição; nesse
     /// intervalo os eventos do mpv não reposicionam o controle.
     ajustando: Rc<Cell<bool>>,
@@ -198,6 +198,8 @@ enum Mensagem {
     },
     AlternarPausa,
     AlternarMudo,
+    AlternarAutoplay(bool),
+    AlternarTelaCheia,
     AjustarVolume(f64),
     Mover(f64),
     IrPara(f64),
@@ -255,9 +257,11 @@ impl SimpleComponent for JanelaPrincipal {
         let prefs = biblioteca::carregar_preferencias();
         let volume_inicial = prefs.volume.unwrap_or(100.0).clamp(0.0, 100.0);
         let sponsor_ativo = prefs.sponsorblock.unwrap_or(true);
+        let autoplay_ativo = prefs.autoplay.unwrap_or(true);
         let regiao = prefs.regiao.clone().unwrap_or_else(|| "BR".to_string());
         let idioma = prefs.idioma.clone().unwrap_or_else(|| "pt_BR".to_string());
         barra.volume.set_value(volume_inicial);
+        barra.autoplay.set_active(autoplay_ativo);
 
         let model = JanelaPrincipal {
             cabecalho: "Em alta no Brasil".to_string(),
@@ -266,7 +270,6 @@ impl SimpleComponent for JanelaPrincipal {
             rolagem: widgets.rolagem,
             estado: widgets.estado,
             barra,
-            canal_atual: None,
             video_atual: None,
             segmentos: Vec::new(),
             ultimo_salto: None,
@@ -294,6 +297,7 @@ impl SimpleComponent for JanelaPrincipal {
             regiao,
             idioma,
             posicao_rolagem: 0.0,
+            autoplay_ativo,
         };
 
         let sender_eventos = sender.clone();
@@ -353,7 +357,7 @@ impl SimpleComponent for JanelaPrincipal {
                 }
             }
             Mensagem::AbrirVideo { url, titulo, canal } => {
-                self.preparar_barra(&titulo, canal.as_deref());
+                self.preparar_barra();
                 self.atualizar_estado(&format!("Abrindo no mpv: {titulo}"), false);
                 self.segmentos.clear();
                 self.ultimo_salto = None;
@@ -405,6 +409,21 @@ impl SimpleComponent for JanelaPrincipal {
             },
             Mensagem::AlternarPausa => {
                 self.executar_controle(&sender, || player::alternar_pausa().map(|_| ()));
+            }
+            Mensagem::AlternarAutoplay(ativo) => {
+                self.autoplay_ativo = ativo;
+                self.salvar_preferencias();
+                self.atualizar_estado(
+                    if ativo {
+                        "Reprodução automática ativada."
+                    } else {
+                        "Reprodução automática desativada."
+                    },
+                    false,
+                );
+            }
+            Mensagem::AlternarTelaCheia => {
+                self.executar_controle(&sender, player::alternar_tela_cheia);
             }
             Mensagem::AlternarMudo => {
                 let novo = if self.volume_atual > 0.5 {
@@ -481,16 +500,15 @@ impl SimpleComponent for JanelaPrincipal {
                     self.barra
                         .icone_pausa
                         .set_icon_name(Some("media-playback-start-symbolic"));
-                    self.barra
-                        .subtitulo
-                        .set_text(&self.texto_subtitulo("fim do vídeo"));
-                    if let Some(proximo) = self.fila.first().cloned() {
-                        self.fila.remove(0);
-                        sender.input(Mensagem::AbrirVideo {
-                            url: proximo.url,
-                            titulo: proximo.titulo,
-                            canal: proximo.canal,
-                        });
+                    if self.autoplay_ativo {
+                        if let Some(proximo) = self.fila.first().cloned() {
+                            self.fila.remove(0);
+                            sender.input(Mensagem::AbrirVideo {
+                                url: proximo.url,
+                                titulo: proximo.titulo,
+                                canal: proximo.canal,
+                            });
+                        }
                     }
                 }
                 EventoPlayer::Falha(motivo) => {
@@ -1007,9 +1025,7 @@ impl JanelaPrincipal {
     }
 
     /// Prepara a barra para um vídeo recém-escolhido, antes do mpv responder.
-    fn preparar_barra(&mut self, titulo: &str, canal: Option<&str>) {
-        self.canal_atual = canal.map(str::to_string);
-        self.barra.titulo.set_text(titulo);
+    fn preparar_barra(&mut self) {
         self.barra.ajustando.set(false);
         self.barra.escala.set_range(0.0, 1.0);
         self.barra.escala.set_value(0.0);
@@ -1017,9 +1033,6 @@ impl JanelaPrincipal {
         self.barra
             .icone_pausa
             .set_icon_name(Some("media-playback-pause-symbolic"));
-        self.barra
-            .subtitulo
-            .set_text(&self.texto_subtitulo("carregando…"));
         self.barra.revelador.set_reveal_child(true);
     }
 
@@ -1031,11 +1044,13 @@ impl JanelaPrincipal {
             }
         }
 
-        if let Some(titulo) = estado.titulo.as_deref().filter(|titulo| !titulo.is_empty()) {
-            if self.barra.titulo.text() != titulo {
-                self.barra.titulo.set_text(titulo);
-            }
-        }
+        self.barra
+            .icone_tela_cheia
+            .set_icon_name(Some(if estado.tela_cheia {
+                "view-restore-symbolic"
+            } else {
+                "view-fullscreen-symbolic"
+            }));
 
         let icone = if estado.pausado || estado.ocioso {
             "media-playback-start-symbolic"
@@ -1085,19 +1100,6 @@ impl JanelaPrincipal {
             self.barra.icone_volume.set_icon_name(Some(icone));
         }
 
-        let situacao = if estado.fim {
-            "fim do vídeo"
-        } else if estado.ocioso {
-            "carregando…"
-        } else if estado.pausado {
-            "pausado"
-        } else {
-            "tocando"
-        };
-        self.barra
-            .subtitulo
-            .set_text(&self.texto_subtitulo(situacao));
-
         // Não reabre a barra depois de `parar` (ocioso sem fim), mas mantém
         // o resultado visível quando o vídeo chega ao fim.
         if !estado.ocioso || estado.fim {
@@ -1111,14 +1113,8 @@ impl JanelaPrincipal {
             sponsorblock: Some(self.sponsorblock_ativo),
             regiao: Some(self.regiao.clone()),
             idioma: Some(self.idioma.clone()),
+            autoplay: Some(self.autoplay_ativo),
         });
-    }
-
-    fn texto_subtitulo(&self, situacao: &str) -> String {
-        match self.canal_atual.as_deref() {
-            Some(canal) => format!("{canal} · {situacao}"),
-            None => format!("mpv · {situacao}"),
-        }
     }
 
     fn executar_controle<F>(&self, sender: &ComponentSender<Self>, acao: F)
@@ -1377,17 +1373,6 @@ fn montar_topo(
     let sender_vl = sender.clone();
     voltar_lista.connect_clicked(move |_| sender_vl.input(Mensagem::VoltarLista));
 
-    let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
-    sponsor.set_active(
-        biblioteca::carregar_preferencias()
-            .sponsorblock
-            .unwrap_or(true),
-    );
-    let sender_sponsor = sender.clone();
-    sponsor.connect_toggled(move |_| {
-        sender_sponsor.input(Mensagem::AlternarSponsorBlock);
-    });
-
     let dica = gtk::Label::new(Some(
         "Atalhos: Espaço/K pausa · J/L seek · M mudo · ↑/↓ volume. Busca: regiao:BR ou idioma:pt_BR",
     ));
@@ -1408,7 +1393,6 @@ fn montar_topo(
     menu_caixa.append(&fila_btn);
     menu_caixa.append(&atualizar_app);
     menu_caixa.append(&voltar_lista);
-    menu_caixa.append(&sponsor);
     menu_caixa.append(&dica);
     menu_caixa.append(&sair);
     menu.set_child(Some(&menu_caixa));
@@ -1638,58 +1622,13 @@ fn montar_barra(sender: &ComponentSender<JanelaPrincipal>) -> BarraPlayer {
     revelador.set_transition_type(gtk::RevealerTransitionType::SlideUp);
     revelador.set_transition_duration(200);
 
-    let barra = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    let barra = gtk::Box::new(gtk::Orientation::Vertical, 0);
     barra.add_css_class("barra-player");
 
-    let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    textos.set_size_request(250, -1);
-    textos.set_valign(gtk::Align::Center);
-
-    let titulo = gtk::Label::new(None);
-    titulo.add_css_class("barra-titulo");
-    titulo.set_xalign(0.0);
-    titulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
-
-    let subtitulo = gtk::Label::new(Some("mpv"));
-    subtitulo.add_css_class("barra-subtitulo");
-    subtitulo.set_xalign(0.0);
-    subtitulo.set_ellipsize(gtk::pango::EllipsizeMode::End);
-
-    textos.append(&titulo);
-    textos.append(&subtitulo);
-    barra.append(&textos);
-
-    let voltar = botao_icone("media-seek-backward-symbolic", 18);
-    voltar.set_tooltip_text(Some("Voltar 10 segundos"));
-    let sender_voltar = sender.clone();
-    voltar.connect_clicked(move |_| sender_voltar.input(Mensagem::Mover(-10.0)));
-
-    let pausa = botao_icone("media-playback-pause-symbolic", 22);
-    pausa.add_css_class("barra-pausa");
-    pausa.set_tooltip_text(Some("Pausar ou continuar"));
-    let sender_pausa = sender.clone();
-    pausa.connect_clicked(move |_| sender_pausa.input(Mensagem::AlternarPausa));
-    let icone_pausa = pausa
-        .child()
-        .and_downcast::<gtk::Image>()
-        .expect("o botão de pausa contém uma imagem");
-
-    let avancar = botao_icone("media-seek-forward-symbolic", 18);
-    avancar.set_tooltip_text(Some("Avançar 10 segundos"));
-    let sender_avancar = sender.clone();
-    avancar.connect_clicked(move |_| sender_avancar.input(Mensagem::Mover(10.0)));
-
-    barra.append(&voltar);
-    barra.append(&pausa);
-    barra.append(&avancar);
-
-    let tempo = gtk::Label::new(Some("0:00 / --:--"));
-    tempo.add_css_class("barra-tempo");
-    tempo.set_valign(gtk::Align::Center);
-    barra.append(&tempo);
-
+    // Linha fina de progresso na borda superior.
     let escala = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.1);
     escala.add_css_class("progresso");
+    escala.add_css_class("progresso-topo");
     escala.set_draw_value(false);
     escala.set_hexpand(true);
     escala.set_valign(gtk::Align::Center);
@@ -1725,15 +1664,35 @@ fn montar_barra(sender: &ComponentSender<JanelaPrincipal>) -> BarraPlayer {
 
     barra.append(&escala);
 
+    let linha = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    linha.add_css_class("barra-linha");
+    linha.set_valign(gtk::Align::Center);
+    barra.append(&linha);
+
+    let pausa = botao_icone("media-playback-pause-symbolic", 24);
+    pausa.add_css_class("barra-pausa");
+    pausa.set_tooltip_text(Some("Pausar ou continuar"));
+    let sender_pausa = sender.clone();
+    pausa.connect_clicked(move |_| sender_pausa.input(Mensagem::AlternarPausa));
+    let icone_pausa = pausa
+        .child()
+        .and_downcast::<gtk::Image>()
+        .expect("o botão de pausa contém uma imagem");
+    linha.append(&pausa);
+
+    // Volume em popover para manter a barra enxuta.
     let icone_volume = gtk::Image::from_icon_name("audio-volume-high-symbolic");
-    icone_volume.set_pixel_size(18);
-    icone_volume.set_valign(gtk::Align::Center);
-    barra.append(&icone_volume);
+    icone_volume.set_pixel_size(20);
+    let volume_botao = gtk::MenuButton::new();
+    volume_botao.add_css_class("icone");
+    volume_botao.set_cursor_from_name(Some("pointer"));
+    volume_botao.set_tooltip_text(Some("Volume"));
+    volume_botao.set_child(Some(&icone_volume));
 
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);
     volume.add_css_class("volume");
     volume.set_draw_value(false);
-    volume.set_size_request(90, -1);
+    volume.set_size_request(140, -1);
     volume.set_valign(gtk::Align::Center);
     volume.set_value(100.0);
 
@@ -1743,25 +1702,92 @@ fn montar_barra(sender: &ComponentSender<JanelaPrincipal>) -> BarraPlayer {
         gtk::glib::Propagation::Proceed
     });
 
-    barra.append(&volume);
+    let volume_popover = gtk::Popover::new();
+    volume_popover.add_css_class("volume-popover");
+    let volume_caixa = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    volume_caixa.set_margin_all(10);
+    volume_caixa.append(&volume);
+    volume_popover.set_child(Some(&volume_caixa));
+    volume_botao.set_popover(Some(&volume_popover));
+    linha.append(&volume_botao);
 
-    let parar = botao_icone("media-playback-stop-symbolic", 18);
-    parar.set_tooltip_text(Some("Parar a reprodução"));
+    let tempo = gtk::Label::new(Some("0:00 / --:--"));
+    tempo.add_css_class("barra-tempo");
+    tempo.set_valign(gtk::Align::Center);
+    linha.append(&tempo);
+
+    let espaco = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    espaco.set_hexpand(true);
+    linha.append(&espaco);
+
+    let autoplay = gtk::ToggleButton::new();
+    autoplay.add_css_class("autoplay");
+    autoplay.set_cursor_from_name(Some("pointer"));
+    autoplay.set_tooltip_text(Some("Tocar o próximo da fila automaticamente"));
+    let icone_autoplay = gtk::Image::from_icon_name("media-playback-start-symbolic");
+    icone_autoplay.set_pixel_size(15);
+    autoplay.set_child(Some(&icone_autoplay));
+    let sender_autoplay = sender.clone();
+    autoplay.connect_toggled(move |botao| {
+        sender_autoplay.input(Mensagem::AlternarAutoplay(botao.is_active()));
+    });
+    linha.append(&autoplay);
+
+    let engrenagem = gtk::MenuButton::new();
+    engrenagem.add_css_class("icone");
+    engrenagem.set_cursor_from_name(Some("pointer"));
+    engrenagem.set_tooltip_text(Some("Opções do player"));
+    let icone_engrenagem = gtk::Image::from_icon_name("emblem-system-symbolic");
+    icone_engrenagem.set_pixel_size(18);
+    engrenagem.set_child(Some(&icone_engrenagem));
+
+    let menu_player = gtk::Popover::new();
+    let menu_player_caixa = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    menu_player_caixa.set_margin_all(10);
+
+    let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
+    sponsor.set_active(
+        biblioteca::carregar_preferencias()
+            .sponsorblock
+            .unwrap_or(true),
+    );
+    let sender_sponsor = sender.clone();
+    sponsor.connect_toggled(move |_| {
+        sender_sponsor.input(Mensagem::AlternarSponsorBlock);
+    });
+    menu_player_caixa.append(&sponsor);
+
+    let parar = gtk::Button::with_label("Parar reprodução");
+    parar.add_css_class("flat");
     let sender_parar = sender.clone();
     parar.connect_clicked(move |_| sender_parar.input(Mensagem::Parar));
-    barra.append(&parar);
+    menu_player_caixa.append(&parar);
+
+    menu_player.set_child(Some(&menu_player_caixa));
+    engrenagem.set_popover(Some(&menu_player));
+    linha.append(&engrenagem);
+
+    let tela_cheia = botao_icone("view-fullscreen-symbolic", 18);
+    tela_cheia.set_tooltip_text(Some("Tela cheia do vídeo"));
+    let sender_tela_cheia = sender.clone();
+    tela_cheia.connect_clicked(move |_| sender_tela_cheia.input(Mensagem::AlternarTelaCheia));
+    let icone_tela_cheia = tela_cheia
+        .child()
+        .and_downcast::<gtk::Image>()
+        .expect("o botão de tela cheia contém uma imagem");
+    linha.append(&tela_cheia);
 
     revelador.set_child(Some(&barra));
 
     BarraPlayer {
         revelador,
-        titulo,
-        subtitulo,
         icone_pausa,
         escala,
         tempo,
         volume,
         icone_volume,
+        autoplay,
+        icone_tela_cheia,
         ajustando,
     }
 }
