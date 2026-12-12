@@ -236,7 +236,8 @@ fn garantir_mpv_com_wid(wid: Option<u64>) -> Result<(), Erro> {
         comando_mpv
             .arg(format!("--wid={wid}"))
             .arg("--force-window=no")
-            .arg("--no-border");
+            .arg("--no-border")
+            .arg("--x11-bypass-compositor=no");
     } else {
         comando_mpv
             .arg("--force-window=yes")

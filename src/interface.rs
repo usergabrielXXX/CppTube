@@ -119,6 +119,7 @@ enum Mensagem {
     AlternarMudo,
     AlternarAutoplay(bool),
     AlternarTelaCheia,
+    AjustarVideo,
     AjustarVolume(f64),
     Mover(f64),
     IrPara(f64),
@@ -217,6 +218,20 @@ impl SimpleComponent for JanelaPrincipal {
             autoplay_ativo,
         };
 
+        // Redimensionar a janela também reposiciona a área do vídeo embutido.
+        let sender_largura = sender.clone();
+        model
+            .area_video
+            .connect_notify_local(Some("width"), move |_, _| {
+                sender_largura.input(Mensagem::AjustarVideo);
+            });
+        let sender_altura = sender.clone();
+        model
+            .area_video
+            .connect_notify_local(Some("height"), move |_, _| {
+                sender_altura.input(Mensagem::AjustarVideo);
+            });
+
         let sender_eventos = sender.clone();
         player::iniciar_observador(move |evento| {
             sender_eventos.input(Mensagem::Evento(evento));
@@ -300,6 +315,12 @@ impl SimpleComponent for JanelaPrincipal {
                 }
                 let wid = self.preparar_video_embutido();
 
+                // Após a animação do revelador, realinha a janela do mpv.
+                let sender_ajuste = sender.clone();
+                gtk::glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                    sender_ajuste.input(Mensagem::AjustarVideo);
+                });
+
                 let sender = sender.clone();
                 thread::spawn(move || {
                     let resultado = match wid {
@@ -330,6 +351,13 @@ impl SimpleComponent for JanelaPrincipal {
             }
             Mensagem::AlternarTelaCheia => {
                 self.executar_controle(&sender, player::alternar_tela_cheia);
+            }
+            Mensagem::AjustarVideo => {
+                if let Some(video) = &self.video_embutido {
+                    if self.revelador_video.reveals_child() {
+                        video.ajustar(&self.janela, &self.area_video);
+                    }
+                }
             }
             Mensagem::AlternarMudo => {
                 let novo = if self.volume_atual > 0.5 {
@@ -987,10 +1015,26 @@ impl JanelaPrincipal {
     }
 
     fn preparar_video_embutido(&mut self) -> Option<u64> {
-        // Desativado por padrão: a janela X11 filha pode aparecer como "buraco"
-        // sobre o compositor GTK4. Mantém o player externo (estável).
-        self.revelador_video.set_reveal_child(false);
-        None
+        self.revelador_video.set_reveal_child(true);
+
+        if let Some(video) = &self.video_embutido {
+            video.mostrar();
+            video.ajustar(&self.janela, &self.area_video);
+            return Some(video.id());
+        }
+
+        match crate::embutido::JanelaVideo::criar(&self.janela, &self.area_video) {
+            Some(video) => {
+                let wid = video.id();
+                self.video_embutido = Some(video);
+                Some(wid)
+            }
+            None => {
+                // Sem X11/embed disponível: cai para a janela externa do mpv.
+                self.revelador_video.set_reveal_child(false);
+                None
+            }
+        }
     }
 }
 
@@ -1024,12 +1068,11 @@ fn montar(
     let raiz = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
     let topo = montar_topo(janela, sender);
-    let (corpo, widgets) = montar_corpo(sender);
     let barra = montar_barra(sender);
+    let (corpo, widgets) = montar_corpo(sender, &barra.revelador);
 
     raiz.append(&topo);
     raiz.append(&corpo);
-    raiz.append(&barra.revelador);
 
     janela.set_child(Some(&raiz));
 
@@ -1237,13 +1280,21 @@ fn montar_topo(
     topo
 }
 
-fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets) {
+fn montar_corpo(
+    sender: &ComponentSender<JanelaPrincipal>,
+    barra: &gtk::Revealer,
+) -> (gtk::Box, Widgets) {
     let corpo = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     corpo.set_vexpand(true);
 
     let principal = gtk::Box::new(gtk::Orientation::Vertical, 0);
     principal.set_hexpand(true);
 
+    let (revelador_video, area_video) = montar_area_video();
+
+    // Vídeo e barra ficam juntos, fixos no topo; a lista rola abaixo.
+    principal.append(&revelador_video);
+    principal.append(barra);
     principal.append(&montar_filtros(sender));
 
     let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1253,9 +1304,6 @@ fn montar_corpo(sender: &ComponentSender<JanelaPrincipal>) -> (gtk::Box, Widgets
     conteudo.set_margin_end(50);
     conteudo.set_margin_top(20);
     conteudo.set_margin_bottom(24);
-
-    let (revelador_video, area_video) = montar_area_video();
-    conteudo.append(&revelador_video);
 
     let estado = gtk::Label::new(Some("Carregando…"));
     estado.add_css_class("estado");

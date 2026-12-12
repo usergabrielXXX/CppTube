@@ -34,7 +34,7 @@ ou JavaScript do site rodando permanentemente.
 | Reprodução | `mpv` em processo separado, **online por streaming** |
 | Download | Só por comando explícito, em fase futura; nada é salvo por padrão |
 | Controle do player | IPC JSON em socket Unix (`--input-ipc-server`) |
-| Vídeo embutido | Adiado; se necessário, libmpv depois |
+| Vídeo embutido | X11 `--wid` ativo; `--x11-bypass-compositor=no` evita o "buraco" do compositor |
 | Configuração | XDG (`~/.config/rusttube`, `~/.cache/rusttube`) |
 | Nomes | Funções, variáveis, tipos e comentários em português |
 | Commits | Pequenos, por etapa concluída |
@@ -118,10 +118,11 @@ quando a API responde; o fallback para `yt-dlp` não usa a chave.
    relativas, selo de ao vivo, clique para tocar e atualização pelo menu.
    A janela já tem barra de controles e reflete eventos do mpv (posição,
    pausa, fim e falha).
-5. **Player integrado** (base concluída): vídeo embutido na janela em X11 via
-   mpv `--wid` (com fallback para janela externa), controles na GUI e
-   SponsorBlock automático via API (categorias padrão). Falta polir UX,
-   redimensionamento e configuração.
+5. **Player integrado** (concluído): vídeo embutido na janela em X11 via
+   mpv `--wid`, com `--x11-bypass-compositor=no` para não abrir "buraco" no
+   compositor; barra de controles fica junto do vídeo. Fallback para janela
+   externa quando o embed falha. SponsorBlock automático via API (categorias
+   padrão).
 6. **Biblioteca**: fila, histórico, inscrições por RSS, configuração e cache.
 7. **Opcional**: legendas, migração para libmpv/vaapi render API, mais
    categorias/configuração do SponsorBlock.

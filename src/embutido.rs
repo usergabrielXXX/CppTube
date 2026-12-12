@@ -36,6 +36,9 @@ extern "C" {
     ) -> i32;
     fn XFlush(display: *mut Display) -> i32;
     fn XSync(display: *mut Display, discard: i32) -> i32;
+    fn XRaiseWindow(display: *mut Display, window: u64) -> i32;
+    fn XSetWindowBackground(display: *mut Display, window: u64, pixel: u64) -> i32;
+    fn XClearWindow(display: *mut Display, window: u64) -> i32;
 }
 
 #[link(name = "gtk-4")]
@@ -72,7 +75,11 @@ impl JanelaVideo {
                 return None;
             }
 
+            // Fundo preto evita transparência herdada do visual RGBA do GTK.
+            XSetWindowBackground(display, janela_filha, 0);
+            XClearWindow(display, janela_filha);
             XMapWindow(display, janela_filha);
+            XRaiseWindow(display, janela_filha);
             XSync(display, 0);
 
             Some(Self {
@@ -114,6 +121,7 @@ impl JanelaVideo {
     pub fn mostrar(&self) {
         unsafe {
             XMapWindow(self.display, self.janela);
+            XRaiseWindow(self.display, self.janela);
             XFlush(self.display);
         }
     }

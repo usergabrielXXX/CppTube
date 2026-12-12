@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 04:36 -04
+> **Última atualização:** 2026-12-12 04:48 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -493,3 +493,16 @@ cargo run -- diagnostico
 - Pacote `rusttube` desinstalado (`dpkg -r`): binário, atalho e ícones removidos
   do sistema.
 - GitHub: sem push a partir da entrada anterior; commits apenas locais.
+
+### 2026-12-12 04:48 -04 — vídeo embutido com a barra
+
+- Embed X11 reativado: mpv `--wid` na janela filha, com
+  `--x11-bypass-compositor=no` — era isso que causava o "buraco" mostrando o
+  desktop; `vo=gpu` e VA-API continuam.
+- Barra de controles agora fica acoplada logo abaixo do vídeo (fora da área
+  rolável): vídeo + barra no topo, filtros e resultados rolam abaixo.
+- Realinhamento da janela do mpv após a animação do revelador, ao redimensionar
+  a janela (notify de largura/altura) e nos eventos de estado.
+- Fallback para janela externa se o embed não puder ser criado.
+- Validado com vídeo real (YouTube) por screenshot: vídeo dentro da janela,
+  barra junto e sem buraco. `fmt`, `clippy -D warnings`, 34 testes e release OK.
