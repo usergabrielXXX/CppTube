@@ -179,4 +179,4 @@ gui/relm4/
 
 ## Licença
 
-A definir.
+[MIT](LICENSE) — livre para usar, modificar e distribuir.
