@@ -29,21 +29,15 @@ janela em X11. Sem WebEngine, sem Electron e sem login Google.
   `~/.config/rusttube/`.
 - **Download opcional:** só por comando explícito, em `~/Vídeos/RustTube/`.
 
-## Download
+## Capturas de tela
 
-Baixe o pacote `.deb` (amd64) na página de releases:
+| Tela inicial | Vídeo rodando |
+| --- | --- |
+| ![Tela inicial](docs/screenshots/tela_inicial.png) | ![Vídeo rodando](docs/screenshots/video_rodando.png) |
 
-- https://github.com/usergabrielXXX/RustTube/releases/latest
-
-Instalação:
-
-```sh
-sudo dpkg -i rusttube_0.1.0_amd64.deb
-sudo apt-get -f install
-```
-
-O pacote instala o binário, o atalho e os ícones. Dependências principais:
-`libgtk-4-1`, `libadwaita-1-0`, `mpv`, `curl` (recomendado: `yt-dlp`).
+| Menu |
+| --- |
+| ![Menu do perfil](docs/screenshots/perfil.png) |
 
 ## Dependências para compilar
 
