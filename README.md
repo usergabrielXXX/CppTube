@@ -31,15 +31,6 @@ janela em X11. Sem WebEngine, sem Electron e sem login Google.
   `~/.config/rusttube/`.
 - **Download opcional:** só por comando explícito, em `~/Vídeos/RustTube/`.
 
-## Capturas de tela
-
-| Tela inicial | Vídeo rodando |
-| --- | --- |
-| ![Tela inicial](docs/screenshots/tela_inicial.png) | ![Vídeo rodando](docs/screenshots/video_rodando.png) |
-
-| Menu |
-| --- |
-| ![Menu do usuário](docs/screenshots/menu_usuario.png) |
 
 ## Tutorial rápido (compilar e rodar)
 
