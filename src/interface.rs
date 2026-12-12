@@ -233,6 +233,11 @@ impl SimpleComponent for JanelaPrincipal {
         root.add_css_class("janela");
         let (widgets, barra) = montar(&root, &sender);
 
+        let prefs = biblioteca::carregar_preferencias();
+        let volume_inicial = prefs.volume.unwrap_or(100.0).clamp(0.0, 100.0);
+        let sponsor_ativo = prefs.sponsorblock.unwrap_or(true);
+        barra.volume.set_value(volume_inicial);
+
         let model = JanelaPrincipal {
             cabecalho: "Em alta no Brasil".to_string(),
             geracao: 0,
@@ -248,9 +253,13 @@ impl SimpleComponent for JanelaPrincipal {
             area_video: widgets.area_video,
             revelador_video: widgets.revelador_video,
             video_embutido: None,
-            volume_atual: 100.0,
-            volume_antes_mudo: 100.0,
-            sponsorblock_ativo: true,
+            volume_atual: volume_inicial,
+            volume_antes_mudo: if volume_inicial > 0.0 {
+                volume_inicial
+            } else {
+                100.0
+            },
+            sponsorblock_ativo: sponsor_ativo,
             consulta: Consulta::Tendencias,
             proxima_pagina: None,
             videos: Vec::new(),
@@ -389,8 +398,11 @@ impl SimpleComponent for JanelaPrincipal {
                 self.executar_controle(&sender, move || player::ir_para(segundos));
             }
             Mensagem::Volume(valor) => {
-                let valor = valor.clamp(0.0, 100.0).round() as u32;
-                self.executar_controle(&sender, move || player::definir_volume(valor));
+                let valor = valor.clamp(0.0, 100.0);
+                self.volume_atual = valor;
+                self.salvar_preferencias();
+                let valor_u = valor.round() as u32;
+                self.executar_controle(&sender, move || player::definir_volume(valor_u));
             }
             Mensagem::Parar => {
                 let sender = sender.clone();
@@ -460,6 +472,7 @@ impl SimpleComponent for JanelaPrincipal {
                 } else {
                     "SponsorBlock desativado."
                 };
+                self.salvar_preferencias();
                 self.atualizar_estado(texto, false);
             }
             Mensagem::MostrarHistorico => {
@@ -810,6 +823,13 @@ impl JanelaPrincipal {
         }
     }
 
+    fn salvar_preferencias(&self) {
+        let _ = biblioteca::salvar_preferencias(&biblioteca::Preferencias {
+            volume: Some(self.volume_atual),
+            sponsorblock: Some(self.sponsorblock_ativo),
+        });
+    }
+
     fn texto_subtitulo(&self, situacao: &str) -> String {
         match self.canal_atual.as_deref() {
             Some(canal) => format!("{canal} · {situacao}"),
@@ -1053,7 +1073,11 @@ fn montar_topo(
     inscricoes.connect_clicked(move |_| sender_i.input(Mensagem::MostrarInscricoes));
 
     let sponsor = gtk::CheckButton::with_label("Pular patrocinadores (SponsorBlock)");
-    sponsor.set_active(true);
+    sponsor.set_active(
+        biblioteca::carregar_preferencias()
+            .sponsorblock
+            .unwrap_or(true),
+    );
     let sender_sponsor = sender.clone();
     sponsor.connect_toggled(move |_| {
         sender_sponsor.input(Mensagem::AlternarSponsorBlock);

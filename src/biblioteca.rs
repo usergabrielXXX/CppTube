@@ -142,6 +142,47 @@ fn carregar_lista(caminho: &PathBuf) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Preferencias {
+    pub volume: Option<f64>,
+    pub sponsorblock: Option<bool>,
+}
+
+pub fn carregar_preferencias() -> Preferencias {
+    let caminho = arquivo("preferencias.json");
+    let v = fs::read_to_string(caminho)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or(Value::Null);
+    Preferencias {
+        volume: v.get("volume").and_then(Value::as_f64),
+        sponsorblock: v.get("sponsorblock").and_then(Value::as_bool),
+    }
+}
+
+pub fn salvar_preferencias(prefs: &Preferencias) -> Result<(), Erro> {
+    let caminho = arquivo("preferencias.json");
+    if let Some(pai) = caminho.parent() {
+        let _ = fs::create_dir_all(pai);
+    }
+    let mut obj = serde_json::Map::new();
+    if let Some(v) = prefs.volume {
+        obj.insert("volume".to_string(), json!(v));
+    }
+    if let Some(v) = prefs.sponsorblock {
+        obj.insert("sponsorblock".to_string(), json!(v));
+    }
+    let corpo =
+        serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| Erro::RespostaInvalida {
+            programa: "preferências".to_string(),
+            motivo: e.to_string(),
+        })?;
+    fs::write(caminho, corpo).map_err(|fonte| Erro::Ambiente {
+        descricao: "salvar preferências".to_string(),
+        fonte,
+    })
+}
+
 fn salvar_lista(caminho: &PathBuf, itens: &[Value]) -> Result<(), Erro> {
     if let Some(pai) = caminho.parent() {
         let _ = fs::create_dir_all(pai);

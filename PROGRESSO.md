@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-11 19:55 -04
+> **Última atualização:** 2026-12-11 20:08 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -289,6 +289,13 @@
 - Ainda pendente da lista pedida (1/2/4): chips dinâmicos por
   `videoCategories.list` na UI, filtros visuais de busca e tela completa de
   biblioteca/fila/preferências.
+
+### 2026-12-11 20:08 -04 — preferências persistentes
+
+- `biblioteca.rs`: preferências em `~/.config/rusttube/preferencias.json`
+  (volume e SponsorBlock).
+- Interface carrega preferências na inicialização e salva ao mudar volume/mudo
+  ou alternar SponsorBlock.
 
 ## Próximos passos
 
