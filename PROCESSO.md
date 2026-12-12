@@ -156,6 +156,8 @@ Cada fase termina com build limpo, teste manual e commit.
 ## 9. Empacotamento e atualização
 
 - **Pacote:** distribuir `.deb` para Linux (binário + desktop entry + dependências).
+- **Sem instalação local:** o desenvolvimento/testes usam `cargo run`; o `.deb`
+  não é mais instalado no PC de desenvolvimento (decisão de 2026-12-12).
 - **Atualização (implementada - base):** `rusttube atualizar` e menu "Buscar atualização"
   consultam a release mais recente no GitHub (`usergabrielXXX/RustTube`), comparam
   versão e, se houver `.deb`, baixam e instalam via `pkexec dpkg -i` (sem

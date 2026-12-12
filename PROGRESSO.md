@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 04:34 -04
+> **Última atualização:** 2026-12-12 04:36 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -485,3 +485,11 @@ cargo run -- diagnostico
 - Ícones do pacote (`rusttube-256.png` / `-512.png`) regenerados a partir do
   novo desenho; `.deb` reconstruído e reinstalado.
 - A partir desta entrada, os commits ficam apenas locais (sem push).
+
+### 2026-12-12 04:36 -04 — desinstalação e novo fluxo local
+
+- Decisão registrada em `PROCESSO.md`: não instalar mais o `.deb` no PC de
+  desenvolvimento; testes passam a usar `cargo run`.
+- Pacote `rusttube` desinstalado (`dpkg -r`): binário, atalho e ícones removidos
+  do sistema.
+- GitHub: sem push a partir da entrada anterior; commits apenas locais.
