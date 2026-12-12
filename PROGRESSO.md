@@ -4,7 +4,7 @@
 > trazer **data, hora e fuso**. Antes de encerrar uma sessão, atualize este
 > arquivo e faça commit.
 >
-> **Última atualização:** 2026-12-12 03:54 -04
+> **Última atualização:** 2026-12-12 04:06 -04
 > **Branch:** `main`
 > **Remoto:** `git@github.com:usergabrielXXX/RustTube.git`
 > **Último commit de código:** `c65e22c` (embed + SponsorBlock)
@@ -440,3 +440,13 @@ cargo run -- diagnostico
   (com `atualizar` e `baixar`).
 - Atualizador: repositório sem releases (HTTP 404) agora conta como "já está
   atualizado", em vez de erro. Teste unitário novo (34 testes).
+
+### 2026-12-12 04:06 -04 — identidade visual
+
+- Topo: o quadrado vermelho com "▶" (marca do YouTube) foi trocado pelo
+  Rustacean (`assets/rustacean.png`, embutido no binário via `include_bytes!`).
+- Ícone do aplicativo: `assets/rusttube-256.png` e `rusttube-512.png` gerados a
+  partir do original, instalados em `hicolor` e `pixmaps`; `.desktop` agora usa
+  `Icon=rusttube`.
+- Script de empacotamento instala os ícones; `.deb` reinstalado (588K) e smoke
+  test da interface sem erros.

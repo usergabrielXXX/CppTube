@@ -10,10 +10,16 @@ PKGDIR=$(mktemp -d "/tmp/rusttube_${VER}_${ARCH}.XXXXXX")
 trap 'rm -rf "$PKGDIR"' EXIT
 
 mkdir -p "$PKGDIR/DEBIAN" "$PKGDIR/usr/bin" \
-         "$PKGDIR/usr/share/applications" "$PKGDIR/usr/share/doc/rusttube"
+         "$PKGDIR/usr/share/applications" "$PKGDIR/usr/share/doc/rusttube" \
+         "$PKGDIR/usr/share/icons/hicolor/256x256/apps" \
+         "$PKGDIR/usr/share/icons/hicolor/512x512/apps" \
+         "$PKGDIR/usr/share/pixmaps"
 
 install -m 755 target/release/rusttube "$PKGDIR/usr/bin/rusttube"
 install -m 644 README.md LICENSE "$PKGDIR/usr/share/doc/rusttube/"
+install -m 644 assets/rusttube-256.png "$PKGDIR/usr/share/icons/hicolor/256x256/apps/rusttube.png"
+install -m 644 assets/rusttube-512.png "$PKGDIR/usr/share/icons/hicolor/512x512/apps/rusttube.png"
+install -m 644 assets/rusttube-256.png "$PKGDIR/usr/share/pixmaps/rusttube.png"
 
 cat > "$PKGDIR/usr/share/applications/rusttube.desktop" <<DESK
 [Desktop Entry]
@@ -21,6 +27,7 @@ Type=Application
 Name=RustTube
 Comment=Player de YouTube leve
 Exec=rusttube interface
+Icon=rusttube
 Terminal=false
 Categories=AudioVideo;Video;Player;
 StartupNotify=true

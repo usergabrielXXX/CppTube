@@ -16,12 +16,8 @@ window.janela {
   min-height: 56px;
 }
 
-.logo-play {
-  background-color: #ff0033;
-  color: #ffffff;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 700;
+.logo-marca {
+  /* O desenho do Rustacean já define a identidade visual. */
 }
 
 .logo-nome {
