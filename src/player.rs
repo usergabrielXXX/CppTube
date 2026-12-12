@@ -148,7 +148,7 @@ pub fn garantir_mpv_embutido(wid: u64) -> Result<(), Erro> {
     garantir_mpv_com_wid(desejado)
 }
 
-fn mpv_ativo() -> bool {
+pub fn mpv_ativo() -> bool {
     UnixStream::connect(caminho_socket()).is_ok()
 }
 

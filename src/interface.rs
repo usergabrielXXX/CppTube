@@ -402,7 +402,9 @@ impl SimpleComponent for JanelaPrincipal {
                 self.volume_atual = valor;
                 self.salvar_preferencias();
                 let valor_u = valor.round() as u32;
-                self.executar_controle(&sender, move || player::definir_volume(valor_u));
+                if player::mpv_ativo() {
+                    self.executar_controle(&sender, move || player::definir_volume(valor_u));
+                }
             }
             Mensagem::Parar => {
                 let sender = sender.clone();
